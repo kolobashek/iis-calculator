@@ -1,4 +1,5 @@
-// Browser-only encrypted snapshot. The password and derived key never enter storage.
+// Browser-only encrypted snapshot. A temporary, non-exportable CryptoKey may
+// persist in IndexedDB. Neither passwords nor raw keys go into browser storage.
 (() => {
   'use strict';
   const storeKey='iis-calculator.portfolio.v1';
@@ -19,9 +20,14 @@
     try { return read()!==null; }
     catch { return false; }
   }
-  function lock(){
+  function idle(){
     session=null;
     generation++;
+  }
+  function lock(){
+    idle();
+    revoke(false);
+    revoke(true);
   }
   function check(ticket,expected){
     if(ticket!==generation)throw new Error(locked);
@@ -178,7 +184,13 @@
       check(ticket,expected);
       const {key,salt,data}=await validated(await open(opened),validate);
       write(ticket,expected,text);
-      session={key,salt,text};
+      session={key,salt,text,grant:opened.grant};
+      // Reusing the same key needs no IDB update. A password-based cloud
+      // switch may change the key, but must never restart the trust period.
+      if(opened.grant&&key!==opened.key){
+        await refresh(session,ticket,true);
+        check(ticket,text);
+      }
       return data;
     });
   }
@@ -204,7 +216,170 @@
   async function switchTo(password,text,validate){
     return install(text,validate,()=>decrypt(password,text));
   }
+
+  // Session continuation is optional. Every storage error falls back to the
+  // regular password flow. Never enumerate stored keys to find one that works.
+  const tabTTL=15*60*1000,deviceTTL=7*24*60*60*1000;
+  const cache=storeKey+'.sessions';
+  const pointer=device=>device?localStorage:sessionStorage;
+  const ttl=device=>device?deviceTTL:tabTTL;
+  function allowed(owner){
+    if(window.top!==window||!window.isSecureContext||!window.indexedDB)return false;
+    if(document.documentElement.dataset.cloud!=='private')return owner==='';
+    return typeof owner==='string'&&/^[a-f0-9]{32,64}$/.test(owner)
+      &&JSON.parse(localStorage.getItem('iis.portfolio.sync.v1'))?.owner===owner;
+  }
+  function live(grant){
+    const now=Date.now();
+    return Number.isSafeInteger(grant?.until)&&grant.until>now&&grant.until<=now+ttl(grant.device);
+  }
+  function lookup(device){
+    const meta=JSON.parse(pointer(device).getItem(cache));
+    if(typeof meta?.id==='string'&&/^[A-Za-z0-9+/]{32}$/.test(meta.id))return {...meta,device};
+    return null;
+  }
+  function trusted(){
+    try{return window.top===window&&live(lookup(true));}
+    catch{return false;}
+  }
+  // One short transaction per operation, with bounded expiry cleanup via
+  // an index. A blocked or disabled database must not stall normal login.
+  function records(task){
+    return new Promise((resolve,reject)=>{
+      const request=indexedDB.open(cache,1);
+      let db,tx,done=false;
+      const fail=()=>{
+        if(done)return;
+        done=true;
+        clearTimeout(timer);
+        try{tx?.abort();}catch{}
+        db?.close();
+        reject(new Error('Временное хранилище недоступно.'));
+      };
+      const timer=setTimeout(fail,2500);
+      request.onerror=request.onblocked=fail;
+      request.onupgradeneeded=()=>{
+        request.result.createObjectStore('grants',{keyPath:'id'}).createIndex('until','until');
+      };
+      request.onsuccess=()=>{
+        db=request.result;
+        if(done){db.close();return;}
+        try{
+          tx=db.transaction('grants','readwrite');
+          const store=tx.objectStore('grants');
+          const expired=store.index('until').getAllKeys(IDBKeyRange.upperBound(Date.now()),12);
+          expired.onsuccess=()=>{for(const id of expired.result)store.delete(id);};
+          const result=task(store);
+          tx.onabort=tx.onerror=fail;
+          tx.oncomplete=()=>{
+            if(done)return;
+            done=true;clearTimeout(timer);db.close();
+            resolve(result?.result);
+          };
+        }catch{fail();}
+      };
+    });
+  }
+  function discard(id){
+    if(id)records(store=>store.delete(id)).catch(()=>{});
+  }
+  function revoke(device){
+    try{
+      const id=lookup(device)?.id;
+      pointer(device).removeItem(cache);
+      discard(id);
+    }catch{}
+  }
+  function active(grant){
+    const meta=lookup(grant.device);
+    return live(grant)&&live(meta)&&meta.id===grant.id&&allowed(grant.owner);
+  }
+  async function persist(opened,ticket,grant,initial){
+    const {id,device,until}=grant;
+    const before=lookup(device)?.id;
+    if(!initial&&before!==id)return false;
+    try{
+      await records(store=>store.put({...grant,key:opened.key,salt:encode(opened.salt)}));
+      check(ticket,opened.text);
+      if(session!==opened||!live(grant)||before!==lookup(device)?.id||!allowed(grant.owner))throw new Error();
+      pointer(device).setItem(cache,JSON.stringify({id,until}));
+      if(before&&before!==id)discard(before);
+      opened.grant=grant;
+      return true;
+    }catch{
+      // pagehide during a touch must not delete an existing lease. lock()
+      // removes the handle synchronously, so a revoked lease cannot reopen.
+      if(initial||lookup(device)?.id!==id)discard(id);
+      return false;
+    }
+  }
+  async function remember(device=false,owner=''){
+    const opened=session,ticket=generation;
+    try{
+      if(!opened||typeof device!=='boolean'||!allowed(owner))return false;
+      return await exclusive(async()=>{
+        if(session!==opened||!allowed(owner))return false;
+        check(ticket,opened.text);
+        const grant={id:encode(crypto.getRandomValues(new Uint8Array(24))),device,owner,until:Date.now()+ttl(device)};
+        const saved=await persist(opened,ticket,grant,true);
+        if(saved&&device)revoke(false);
+        return saved;
+      });
+    }catch{return false;}
+  }
+  async function refresh(opened,ticket,rotate=false){
+    try{
+      const grant=opened.grant;
+      if(!grant||session!==opened||!active(grant))return false;
+      check(ticket,opened.text);
+      const until=grant.device||rotate?grant.until:Date.now()+tabTTL;
+      if(!rotate&&until-grant.until<5000)return true;
+      return await persist(opened,ticket,{...grant,until},false);
+    }catch{return false;}
+  }
+  async function touch(){
+    const opened=session,ticket=generation;
+    try{
+      const grant=opened?.grant;
+      if(!grant||!live(grant))return false;
+      if(grant.device||Date.now()+tabTTL-grant.until<5000)return true;
+      return await exclusive(()=>refresh(opened,ticket));
+    }catch{return false;}
+  }
+  async function forget(){
+    revoke(true);
+    if(session?.grant?.device)await remember(false,session.grant.owner);
+  }
+  async function resume(validate,owner=''){
+    const ticket=generation;
+    try{
+      if(session||!allowed(owner))return null;
+      return await exclusive(async()=>{
+        if(session||ticket!==generation)return null;
+        const text=backup(),box=parse(text);
+        for(const device of [false,true]){
+          // A newly opened child tab may inherit a copy of sessionStorage.
+          if(!device&&window.opener)continue;
+          const meta=lookup(device);
+          if(!meta)continue;
+          if(!live(meta)){revoke(device);continue;}
+          const saved=await records(store=>store.get(meta.id));
+          if(!saved||saved.owner!==owner||saved.device!==device||saved.salt!==encode(box.salt)
+             ||saved.key?.extractable!==false||saved.key.algorithm?.name!=='AES-GCM')continue;
+          const grant={id:meta.id,device,owner,until:saved.until};
+          if(!active(grant))continue;
+          const {data,key,salt}=await validated(await openBox(box,saved.key),validate);
+          check(ticket,text);
+          if(!active(grant))return null;
+          session={key,salt,text,grant};
+          return data;
+        }
+        return null;
+      });
+    }catch{return null;}
+  }
   globalThis.PortfolioVault=Object.freeze({
-    exists,create,unlock,save,lock,backup,restore,current,verify,adopt,preview,replace,switchTo
+    exists,create,unlock,save,lock,backup,restore,current,verify,adopt,preview,replace,switchTo,
+    remember,resume,touch,trusted,forget,idle
   });
 })();
