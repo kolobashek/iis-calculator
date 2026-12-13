@@ -1,0 +1,28 @@
+{
+  "id": "./",
+  "name": "Мой портфель — капитал и планы",
+  "short_name": "Портфель",
+  "description": "Личный портфель, календарь взносов и пенсионный план.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./#portfolio",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#0e1a2b",
+  "theme_color": "#0e1a2b",
+  "icons": [
+    {
+      "src": "./portfolio-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./portfolio-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

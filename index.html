@@ -2,10 +2,21 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#0e1a2b">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Портфель">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="./portfolio-icon.svg">
 <title>Инвестиции, бизнес и мой портфель</title>
 <link rel="stylesheet" href="business.css">
 <link rel="stylesheet" href="portfolio.css">
+<link rel="stylesheet" href="./portfolio-freshness.css">
+<link rel="stylesheet" href="./portfolio-mobile.css">
+<link rel="stylesheet" href="./portfolio-sync.css">
 <style>
   :root{
     --bg:#0e1a2b; --card:#152a45; --card2:#1b3557; --accent:#2dd4bf; --accent2:#60a5fa;
@@ -1211,6 +1222,8 @@ render();
 <script src="portfolio-sber.js"></script>
 <script src="portfolio-quotes.js"></script>
 <script src="portfolio-model.js"></script>
+<script src="portfolio-freshness.js"></script>
+<script src="portfolio-sync.js"></script>
 <script src="portfolio.js"></script>
 </body>
 </html>

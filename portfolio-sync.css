@@ -1,0 +1,25 @@
+#portfolioPanel #pfSync{padding:16px 20px;margin-bottom:14px;border:1px solid #29597a}
+#pfSync .pf-line>div{display:flex;flex-direction:column;gap:3px;flex:1;min-width:190px}
+#pfCloudLabel{color:#5ce4cf;font-size:16px}
+#pfSync[data-state=warning] #pfCloudLabel,#pfSync[data-state=conflict] #pfCloudLabel,#pfSync[data-state=auth] #pfCloudLabel{color:#ffcb86}
+#pfSync[data-state=pending] #pfCloudLabel{color:#bdd8f7}
+#pfCloudTime,#portfolioPanel #pfSync summary{font-size:14px;color:#b6cbe2}
+#portfolioPanel #pfSync details{margin-top:10px;padding-top:8px}
+#pfConflict{padding:12px 0}
+#portfolioPanel #pfLoginRetry{margin-top:12px}
+#portfolioPanel #pfLoginRetry a{display:inline-block;margin:8px}
+#portfolioPanel #pfFreshness{margin-bottom:16px}
+#pfOverview{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;background:linear-gradient(112deg,#123b46,#193759);border:1px solid #29616c;border-radius:14px;padding:17px 20px;margin:0 0 14px}
+#pfOverview div{display:grid;gap:3px;min-width:0}
+#pfOverview span{font-size:14px;color:#c5dbe6}
+#pfOverview strong{font-size:clamp(23px,3vw,30px);color:#89f4e3;line-height:1.25}
+#pfOverview b{font-size:18px}
+#portfolioPanel .pf-fresh :is(.pf-fresh-sub,.pf-fresh-cash,.pf-fresh-quote-row,.pf-fresh-note,.pf-fresh-coverage,.pf-fresh-details>summary){font-size:13px}
+#portfolioPanel .pf-fresh{font-size:14px}
+@media(max-width:540px){#pfOverview{padding:14px}#pfOverview div{flex:1 1 124px}#pfOverview b{font-size:16px}}
+#portfolioPanel #pfSync a{color:#a7d3ff}
+html[data-cloud] #portfolioPanel{font-size:16px}
+html[data-cloud] #portfolioPanel :is(label,.hint,button,.sub,th,td){font-size:14px}
+html[data-cloud] #portfolioPanel .hint{font-size:13px}
+html[data-cloud] #portfolioPanel select{appearance:none;padding-right:34px;background-image:linear-gradient(45deg,transparent 50%,#b1c6de 50%),linear-gradient(135deg,#b1c6de 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 11px) 50%;background-size:6px 6px;background-repeat:no-repeat}
+@media(max-width:540px){#portfolioPanel #pfSync{padding:14px}#portfolioPanel #pfSyncNow{flex:auto}}

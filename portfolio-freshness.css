@@ -1,0 +1,29 @@
+.pf-fresh{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0;max-width:100%;margin:12px 0 18px;border:1px solid #2a4a75;border-radius:12px;background:var(--card,#13243b);color:var(--text,#e8eef7);font:13px/1.45 'Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums;overflow:hidden}
+.pf-fresh *{box-sizing:border-box;min-width:0}
+.pf-fresh-group{padding:13px 16px;min-width:0}
+.pf-fresh-group+.pf-fresh-group{border-left:1px solid #2a4a75}
+.pf-fresh .pf-fresh-title,#portfolioPanel .pf-fresh .pf-fresh-title{font-size:13px;font-weight:700;letter-spacing:.02em;line-height:1.4;margin:0 0 9px;color:#c5d6e9}
+.pf-fresh-accounts{display:grid;gap:12px}
+.pf-fresh-line{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap}
+.pf-fresh-line strong{font-weight:600}
+.pf-fresh-line>span{color:#d8e6f4;margin-left:auto}
+.pf-fresh-sub,.pf-fresh-cash{margin-top:3px;padding-left:14px;font-size:12px;overflow-wrap:anywhere}
+.pf-fresh-sub{color:#abc0d8}
+.pf-fresh-cash{color:#abc0d8}
+.pf-fresh-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#7d96b2;flex:0 0 7px;align-self:baseline;position:relative;top:-1px}
+.pf-fresh-dot.pf-fresh-dated{background:#67c9bd}
+.pf-fresh-dot.pf-fresh-attention{background:#e8b776}
+.pf-fresh-dot.pf-fresh-loading{background:#8fc7ff;box-shadow:0 0 0 3px #8fc7ff18}
+.pf-fresh-cash.pf-fresh-attention{color:#e8c28e}
+.pf-fresh-check{display:flex;gap:7px;align-items:baseline;color:#d8e6f4;overflow-wrap:anywhere}
+.pf-fresh-quotes{display:grid;gap:5px;margin-top:8px}
+.pf-fresh-quote-row{display:flex;justify-content:space-between;align-items:baseline;gap:6px 12px;flex-wrap:wrap;font-size:12px;color:#bdd1e9}
+.pf-fresh-quote-row>span:last-child{color:#abc0d8}
+.pf-fresh-note{margin-top:8px;font-size:11px;line-height:1.5;color:#abc0d8;overflow-wrap:anywhere}
+.pf-fresh-coverage{margin-top:6px;color:#bbcadc;font-size:11px}
+.pf-fresh .pf-fresh-details,#portfolioPanel .pf-fresh .pf-fresh-details{border:0;padding:0;margin:6px 0 0}
+.pf-fresh .pf-fresh-details>summary,#portfolioPanel .pf-fresh .pf-fresh-details>summary{font-size:11px;font-weight:400;color:#a7c7e7;cursor:pointer}
+.pf-fresh .pf-fresh-details>summary:focus-visible{outline:2px solid #8fc7ff;outline-offset:3px;border-radius:2px}
+@media(min-width:1100px){.pf-fresh-accounts{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.pf-fresh-line>span{flex-basis:100%;margin-left:14px}.pf-fresh-group{padding:14px 18px}}
+@media(max-width:680px){.pf-fresh{grid-template-columns:minmax(0,1fr);margin:10px 0 16px}.pf-fresh-group{padding:12px 13px}.pf-fresh-group+.pf-fresh-group{border-left:0;border-top:1px solid #2a4a75}.pf-fresh-accounts{gap:10px}.pf-fresh-note{font-size:11px}}
+@media(max-width:380px){.pf-fresh{font-size:12px}.pf-fresh-line{column-gap:6px}.pf-fresh-group{padding:11px}.pf-fresh-sub,.pf-fresh-cash,.pf-fresh-quote-row{font-size:11px}}

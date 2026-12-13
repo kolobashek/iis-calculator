@@ -181,6 +181,71 @@ test('quotes respect snapshot dates and same-day QUIK prices, without multiplyin
   assert.equal(model.valuation(d,'all',quotes).complete,true);close(model.valuation(d,'all',quotes).total,2500);
 });
 
+test('same-day MOEX replaces a stopped QUIK snapshot only after the 15-minute delay',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T16:00:00',updatedAtUtc:'2026-01-31T09:00:00Z'}),true);
+  const quote={price:200,asOf:'2026-01-31T12:14:59+03:00',source:'MOEX ISS · TQBR'};
+  const quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-01-31T12:15:00+03:00';close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-01-31T12:15:01+03:00';
+  const v=model.valuation(d,'all',quotes);close(v.total,2500);assert.equal(v.rows[0].source,'MOEX ISS · TQBR');
+  // Prices alone do not update the composition, cash or snapshot timestamps.
+  assert.equal(d.iis.asOf,'2026-01-31');assert.equal(d.iis.updatedAtUtc,'2026-01-31T09:00:00Z');assert.equal(d.iis.cash,500);
+});
+
+test('QUIK comparison uses explicit UTC even when PC wall-clock time has a different zone',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T23:00:00',updatedAtUtc:'2026-01-31T16:00:00Z'}),true);
+  const quote={price:200,asOf:'2026-01-31T19:20:00+03:00',source:'MOEX'};
+  const quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  close(model.valuation(d,'all',quotes).total,2500);
+  quote.asOf='2026-01-31T16:20:00Z';close(model.valuation(d,'all',quotes).total,2500);
+  quote.asOf='2026-02-01T01:10:00+09:00';close(model.valuation(d,'all',quotes).total,1500);
+});
+
+test('date-only or unzoned same-day quotes cannot prove they are newer than a UTC QUIK snapshot',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T12:00:00',updatedAtUtc:'2026-01-31T09:00:00Z'}),true);
+  const quote={price:200,asOf:'2026-01-31',source:'MOEX'},quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-01-31T22:00:00';close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-02-01';close(model.valuation(d,'all',quotes).total,2500);
+  d.iis.holdings[0].price=null;quote.asOf='2026-01-31';close(model.valuation(d,'all',quotes).total,2500);
+});
+
+test('fresh UTC snapshot takes precedence over an apparently later trading date',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-02-01T00:10:00',updatedAtUtc:'2026-01-31T21:10:00Z'}),true);
+  const quote={price:200,asOf:'2026-02-01T00:20:00+03:00',source:'MOEX'},quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-02-01T00:30:00+03:00';close(model.valuation(d,'all',quotes).total,2500);
+});
+
+test('manual prices are protected from previous Moscow-day quotes irrespective of serialized zone',()=>{
+  const d=data();model.ingest(d,'iis','sber',snapshot({asOf:'2026-02-01'}),true);
+  d.iis.source='Вручную';d.iis.holdings[0].source='Вручную';d.iis.holdings[0].asOf='2026-02-01';
+  const quote={price:200,asOf:'2026-02-01T01:00:00+07:00',source:'MOEX'},quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  // This is Jan 31, 21:00 Moscow, although the serialized date says Feb 1.
+  close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-02-01T00:05:00+03:00';close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-02-01T10:00:00+03:00';close(model.valuation(d,'all',quotes).total,2500);
+  quote.asOf='2026-01-31';close(model.valuation(d,'all',quotes).total,1500);
+});
+
+test('per-position source controls price precedence in a mixed manually edited account',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T16:00:00',updatedAtUtc:'2026-01-31T09:00:00Z'}),true);
+  d.iis.source='Вручную';d.iis.holdings[0].source='QUIK';
+  const quote={price:200,asOf:'2026-01-31T12:05:00+03:00',source:'MOEX'},quotes=new Map([[model.priceKey(d.iis.holdings[0]),quote]]);
+  close(model.valuation(d,'all',quotes).total,1500);
+  quote.asOf='2026-01-31T13:00:00+03:00';close(model.valuation(d,'all',quotes).total,2500);
+});
+
+test('snapshot ordering prefers UTC over ambiguous local PC wall-clock time',()=>{
+  const d=data();model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T17:00:00',updatedAtUtc:'2026-01-31T10:00:00Z'}),true);
+  // The PC time zone changed; the incoming file is still later in absolute time.
+  model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T14:01:00',updatedAtUtc:'2026-01-31T11:01:00Z',cash:700}),true);
+  assert.equal(d.iis.cash,700);assert.equal(d.iis.updatedAtUtc,'2026-01-31T11:01:00Z');
+  assert.throws(()=>model.ingest(d,'iis','quik',snapshot({updatedAt:'2026-01-31T18:00:00',updatedAtUtc:'2026-01-31T11:00:00Z'}),true),/старше/);
+  model.ingest(d,'iis','sber',snapshot({asOf:'2026-02-01'}),true);assert.equal(d.iis.updatedAtUtc,'');
+});
+
 test('account filtering avoids mixing totals and allocation conserves new money',()=>{
   const d=data();model.ingest(d,'iis','sber',snapshot(),true);
   model.ingest(d,'broker','sber',snapshot({accountId:'CONTRACT-B',cash:1000,holdings:[]}),true);
@@ -208,12 +273,24 @@ test('QLua schema accepts masked accounts with mixed assets but never invents tr
   assert.throws(()=>model.quik(JSON.stringify({version:1,asOf:'2026-01-31',updatedAt:'2026-01-31T12:00:00',accounts:[account,account]})));
 });
 
+test('QLua UTC field is preserved when present, optional for legacy files and validated strictly',()=>{
+  const doc={version:1,asOf:'2026-01-31',updatedAt:'2026-01-31T12:00:00',updatedAtUtc:'2026-01-31T09:00:00Z',accounts:[{...snapshot(),accountHint:'S***56'}]};
+  assert.equal(model.quik(JSON.stringify(doc))[0].updatedAtUtc,'2026-01-31T09:00:00Z');
+  const legacy={...doc};delete legacy.updatedAtUtc;assert.equal(model.quik(JSON.stringify(legacy))[0].updatedAtUtc,'');
+  for(const stamp of [null,123,'2026-01-31T09:00:00','2026-02-30T09:00:00Z','2026-01-31T24:00:00Z','2026-01-31T09:00:00+03:00']){
+    assert.throws(()=>model.quik(JSON.stringify({...doc,updatedAtUtc:stamp})));
+  }
+  const d=data();model.ingest(d,'iis','quik',model.quik(JSON.stringify(doc))[0],true);model.validate(d);
+  d.iis.updatedAtUtc='bad';assert.throws(()=>model.validate(d));
+});
+
 const luaRuntime=path.resolve(repo,'../quik-test-runtime');
 test('actual QLua fixture output round-trips through importer and valuation',{skip:!fs.existsSync(path.join(luaRuntime,'lupa'))},()=>{
   const python=`import sys\nsys.path.insert(0, ${JSON.stringify(luaRuntime)})\nfrom lupa import LuaRuntime\nruntime=LuaRuntime(unpack_returned_tuples=True)\nprint(runtime.execute('return dofile("tests/quik-export.lua")'))`;
   const exported=execFileSync('python',['-B','-c',python],{cwd:repo,encoding:'utf8',env:{...process.env,PYTHONIOENCODING:'utf-8'}});
   const accounts=model.quik(exported);assert.equal(accounts.length,2);
   const first=accounts.find(a=>a.accountHint==='S***56'),second=accounts.find(a=>a.accountHint==='4***56');
+  assert.equal(first.updatedAtUtc,'2026-12-01T12:00:00Z');assert.equal(first.updatedAt,'2026-12-01T19:00:00');
   const d=data();model.ingest(d,'iis','quik',first,true);model.ingest(d,'broker','quik',second,true);
   close(model.valuation(d,'iis').total,1150);assert.equal(model.valuation(d,'iis').complete,true);
   const broker=model.valuation(d,'broker');assert.equal(broker.complete,false);close(broker.total,3330);

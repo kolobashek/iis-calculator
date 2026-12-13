@@ -101,3 +101,122 @@ test('closing mid-operation and storage errors retain the last saved portfolio',
   await assert.rejects(v.save({revision:3}),/Не удалось сохранить/);
   assert.equal(v.backup(),saved);
 });
+
+const validate=data=>Array.isArray(data.accounts);
+
+test('verify never opens or changes a session, adopt binds to the exact cloud snapshot',async()=>{
+  const cloud=browser().tab(),local=browser().tab();
+  await cloud.create(password,portfolio);
+  const text='\n'+cloud.current()+'\n';
+  assert.throws(()=>local.current(),/закрыт/);
+  same(await local.verify(password,text,validate),portfolio);
+  assert.equal(local.exists(),false);
+  assert.throws(()=>local.current(),/закрыт/);
+  await assert.rejects(local.adopt('не тот пароль',text,validate),/Неверный пароль/);
+  await assert.rejects(local.adopt(password,text,async()=>false),/формат/);
+  assert.equal(local.exists(),false);
+  same(await local.adopt(password,text,validate),portfolio);
+  assert.equal(local.current(),text);
+  await assert.rejects(local.adopt(password,text,validate),/уже есть/);
+  await cloud.save({accounts:[]});
+  same(await local.verify(password,cloud.current(),validate),{accounts:[]});
+  await assert.rejects(local.verify(password,text,undefined),/формат/);
+  assert.equal(local.current(),text);
+  same(await local.replace(cloud.current(),validate),{accounts:[]});
+  assert.equal(local.current(),cloud.current());
+  await local.save(portfolio);
+  same(await cloud.replace(local.current(),validate),portfolio);
+  local.lock();
+  assert.throws(()=>local.current(),/закрыт/);
+  await assert.rejects(local.replace(text,validate),/закрыт/);
+  await assert.rejects(local.switchTo(password,text,validate),/закрыт/);
+});
+
+test('replace authenticates with the session key and switchTo requires a valid password',async()=>{
+  const a=browser().tab(),b=browser().tab();
+  const other='другой тестовый пароль';
+  await a.create(password,portfolio);
+  await b.create(other,{accounts:[]});
+  const original=a.current(),fresh=b.current(),box=JSON.parse(original);
+  const bytes=Buffer.from(box.cipher,'base64');
+  bytes[0]^=1;
+  box.cipher=bytes.toString('base64');
+  await assert.rejects(a.replace(JSON.stringify(box),validate),/повреждены/);
+  await assert.rejects(a.replace(original,()=>false),/формат/);
+  await assert.rejects(a.replace(fresh,validate),{code:'SALT_MISMATCH'});
+  await assert.rejects(a.switchTo(password,fresh,validate),/Неверный пароль/);
+  await assert.rejects(a.switchTo(other,fresh,async()=>{throw new Error('schema');}),/schema/);
+  assert.equal(a.current(),original);
+  same(await a.switchTo(other,fresh,validate),{accounts:[]});
+  assert.equal(a.current(),fresh);
+  await a.save(portfolio);
+  same(await b.replace(a.current(),validate),portfolio);
+  a.lock();
+  await assert.rejects(a.unlock(password),/Неверный пароль/);
+  same(await a.unlock(other),portfolio);
+});
+
+test('preview decrypts only with the open key, validates and never installs a snapshot',async()=>{
+  const site=browser(),a=site.tab(),b=site.tab(),other=browser().tab();
+  await a.create(password,portfolio);
+  const remote=a.current();
+  await a.save({accounts:[]});
+  const local=a.current();
+  await other.create(password,portfolio);
+  const setItem=site.storage.setItem;
+  site.storage.setItem=()=>{throw new Error('unexpected write');};
+  same(await a.preview(remote,validate),portfolio);
+  await assert.rejects(a.preview(other.current(),validate),{code:'SALT_MISMATCH'});
+  await assert.rejects(a.preview(remote,()=>false),/формат/);
+  assert.equal(a.current(),local);
+  await assert.rejects(a.preview(remote,()=>a.lock()),/закрыт/);
+  await assert.rejects(a.preview(remote,validate),/закрыт/);
+  assert.equal(a.backup(),local);
+  site.storage.setItem=setItem;
+  same(await a.unlock(password),{accounts:[]});
+  await b.unlock(password);
+  await assert.rejects(a.preview(remote,async()=>b.save({accounts:[1]})),/другой вкладке/);
+  assert.equal(a.backup(),b.current());
+});
+
+test('cloud updates cannot overwrite a concurrent local edit in this or another tab',async()=>{
+  const site=browser(),a=site.tab(),b=site.tab();
+  await a.create(password,portfolio);
+  await b.unlock(password);
+  const original=a.current();
+  const [edit,pull]=await Promise.allSettled([a.save({accounts:[]}),a.replace(original,validate)]);
+  assert.equal(edit.status,'fulfilled');
+  assert.equal(pull.status,'rejected');
+  const updated=a.current();
+  assert.notEqual(updated,original);
+  assert.throws(()=>b.current(),/другой вкладке/);
+  await assert.rejects(b.replace(original,validate),/другой вкладке/);
+  await assert.rejects(b.switchTo(password,original,validate),/другой вкладке/);
+  assert.equal(a.backup(),updated);
+  // Simulate an out-of-band storage write during async validation.
+  await assert.rejects(a.replace(original,async()=>{
+    site.entries.set([...site.entries.keys()][0],'changed');
+  }),/другой вкладке/);
+  assert.equal([...site.entries.values()][0],'changed');
+});
+
+test('cloud operations honour locking, validation and storage failures before committing',async()=>{
+  const site=browser(),a=site.tab(),b=browser().tab();
+  await b.create(password,portfolio);
+  const text=b.current();
+  const cancel=async()=>a.lock();
+  await assert.rejects(a.adopt(password,text,cancel),/закрыт/);
+  assert.equal(a.exists(),false);
+  await a.adopt(password,text,validate);
+  await b.save({accounts:[]});
+  const next=b.current();
+  for(const action of [()=>a.replace(next,cancel),()=>a.switchTo(password,next,cancel),()=>a.verify(password,next,cancel)]){
+    await assert.rejects(action(),/закрыт/);
+    assert.throws(()=>a.current(),/закрыт/);
+    assert.equal(a.backup(),text);
+    await a.unlock(password);
+  }
+  site.storage.setItem=()=>{throw new Error('quota');};
+  await assert.rejects(a.replace(next,validate),/Не удалось сохранить/);
+  assert.equal(a.current(),text);
+});

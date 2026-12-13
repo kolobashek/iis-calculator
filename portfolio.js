@@ -2,6 +2,8 @@
 (()=>{
   'use strict';
   const M=PortfolioModel,V=PortfolioVault,panel=$('portfolioPanel');
+  const cloud=window.PortfolioSync;
+  let sync=null,loginRequest=null,quoteSuccess=0,quoteLoading=false;
   const accounts={iis:'ИИС-3',broker:'Брокерский'};
   const names={stock:'Акции',bond:'Облигации',fund:'Фонды',other:'Прочее',cash:'Рубли'};
   const esc=v=>String(v??'').replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -31,6 +33,7 @@
     });
   }
   async function edit(change){
+    if(sync?.blocked)throw new Error('Сначала выберите версию портфеля в разделе синхронизации.');
     if(busy)throw new Error('Сохранение ещё идёт. Повторите через секунду.');
     const ticket=session;
     busy=true;
@@ -39,7 +42,7 @@
       change(data);M.validate(data);
       if(!demo)await V.save(data);
       if(ticket!==session)return false;
-      state=data;render();return true;
+      state=data;sync?.changed();render();return true;
     }finally{if(ticket===session)busy=false;}
   }
   function defaultPlan(){
@@ -55,27 +58,31 @@
     d.checked=today();return d;
   }
   function lock(){
+    sync?.stop();sync=null;loginRequest?.abort();loginRequest=null;quoteSuccess=0;quoteLoading=false;
     session++;V.lock();quoteRequest?.abort();quoteRequest=null;prices.clear();
     state=null;demo=false;filter='all';pending=null;link=null;busy=false;lastRefresh=0;
     if(copied&&$('startCap').value===copied.value){
       $('startCap').value=copied.old;$('startCap').dispatchEvent(new Event('input'));
     }
     copied=null;
-    const exists=V.exists();
+    const exists=V.exists(),ticket=session;
+    let remote=null;
     panel.innerHTML=`<div class="pf-title"><h1>Мой портфель</h1></div>
       <div id="pfStatus" role="status" hidden></div>
       <div class="pf-gate">
         <form class="card" id="pfLogin" autocomplete="off">
-          <h2>${exists?'Войти в портфель':'Создать локальный портфель'}</h2>
-          <p>${exists?'Откройте сохранённые в этом браузере счета и план.':'Придумайте отдельный пароль для этого браузера. Пароль от Сбера здесь не нужен.'}</p>
+          <h2 id="pfLoginTitle">${exists?'Войти в портфель':cloud?'Ищу портфель в облаке…':'Создать локальный портфель'}</h2>
+          <p id="pfLoginText">${exists?cloud?'Введите пароль портфеля. После входа изменения сверятся с облаком.':'Откройте сохранённые в этом браузере счета и план.':cloud?'Проверяю, есть ли данные в вашем аккаунте.':'Придумайте отдельный пароль для этого браузера. Пароль от Сбера здесь не нужен.'}</p>
           ${field('pfPassword',exists?'Пароль портфеля':'Пароль портфеля · от 8 символов','password','minlength="8" maxlength="256" autocomplete="'+(exists?'current-password':'new-password')+'"')}
           ${exists?'':field('pfRepeat','Повторите пароль','password','minlength="8" maxlength="256" autocomplete="new-password"')}
-          <div class="pf-actions"><button class="pf-main" id="pfOpen">${exists?'Войти':'Создать портфель'}</button>
+          <div class="pf-actions"><button class="pf-main" id="pfOpen" ${cloud&&!exists?'disabled':''}>${exists?'Войти':'Создать портфель'}</button>
           <button type="button" id="pfDemo">Посмотреть пример</button></div>
-          <p class="hint">Данные шифруются на этом устройстве. После очистки браузера для восстановления нужны копия и пароль. Сбросить забытый пароль нельзя.</p>
+          <p class="hint">${cloud?'В облако отправляется зашифрованная копия. Пароль портфеля остаётся на устройстве.':'Данные шифруются на этом устройстве. После очистки браузера для восстановления нужны копия и пароль.'} Сбросить забытый пароль нельзя.</p>
+          ${cloud?'<div id="pfLoginRetry" hidden><button type="button" id="pfRetry">Повторить</button> <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Войти через ChatGPT</a></div>':'<p class="hint">Для переноса на другое устройство откройте портфель и выберите «Скачать копию». В личном приложении выберите «Восстановить из копии» при первом входе.</p>'}
           ${exists?'':`<details><summary>Восстановить из копии</summary><p class="hint">Выберите зашифрованную копию и дважды введите её пароль выше.</p><input id="pfBackupFile" type="file" accept=".json" aria-label="Резервная копия"></details>`}
         </form>
-        <section class="card pf-intro"><h2>СберИнвестиции</h2>
+        <section class="card pf-intro"><h2>${cloud?'На телефоне и компьютере':'СберИнвестиции'}</h2>
+          ${cloud?'<p>Открывайте эту страницу под одним аккаунтом ChatGPT. На телефоне котировки и инфляция обновляются независимо от ПК. Состав останется на дату последней синхронизации.</p><p class="hint">Для быстрого доступа выберите в меню браузера «На главный экран».</p>':''}
           <h3>Оба счёта в одном плане</h3>
           <p>Загрузите HTML-отчёты Сбера для ИИС-3 и брокерского счёта. Можно начать с ручного ввода.</p>
           <h3>Обновление на компьютере</h3>
@@ -84,15 +91,40 @@
           <p>Сверьте переводы, посмотрите влияние инфляции и узнайте, как скорректировать взнос для выхода на пенсию.</p>
         </section>
       </div>`;
+    const loginCtrl=loginRequest=new AbortController();
+    if(cloud&&!exists){
+      $('pfBackupFile').closest('details').hidden=true;
+      $('pfRepeat').parentElement.hidden=true;
+      bind('pfRetry',lock);
+      cloud.inspect(loginCtrl.signal).then(result=>{
+        if(ticket!==session)return;
+        remote=result;
+        const found=!!remote.revision;
+        $('pfRepeat').required=!found;$('pfRepeat').parentElement.hidden=found;
+        $('pfBackupFile').closest('details').hidden=found;
+        $('pfLoginTitle').textContent=found?'Открыть свой портфель':'Создать портфель';
+        $('pfLoginText').textContent=found?'Найдена копия от '+new Date(remote.savedAt).toLocaleString('ru-RU')+'. Введите пароль портфеля с другого устройства.':'Задайте единый пароль портфеля для всех устройств. Уже есть портфель на GitHub Pages? Выберите «Восстановить из копии» и введите прежний пароль.';
+        $('pfOpen').textContent=found?'Открыть портфель':'Создать портфель';
+        $('pfPassword').autocomplete=found?'current-password':'new-password';$('pfOpen').disabled=false;
+      }).catch(e=>{
+        if(ticket!==session)return;
+        $('pfLoginTitle').textContent='Не удалось проверить облако';
+        $('pfLoginText').textContent=e.code==='AUTH'?e.message:'Проверьте интернет и повторите вход.';
+        $('pfLoginRetry').hidden=false;
+      });
+    }
     $('pfBackupFile')?.addEventListener('change',e=>{$('pfOpen').textContent=e.target.files.length?'Восстановить':'Создать портфель';});
     bind('pfDemo',()=>{demo=true;open(example());});
     bind('pfLogin',async()=>{
       const ticket=session,pass=$('pfPassword').value,backup=$('pfBackupFile')?.files[0];
-      if(!exists&&pass!==$('pfRepeat').value)throw new Error('Пароли не совпадают.');
+      if(cloud&&!exists&&!remote)throw new Error('Дождитесь проверки облака.');
+      if(!exists&&!remote?.revision&&pass!==$('pfRepeat').value)throw new Error('Пароли не совпадают.');
       if(backup&&backup.size>8*1024*1024)throw new Error('Слишком большой файл.');
       $('pfOpen').disabled=$('pfDemo').disabled=true;
       try{
-        const data=exists?await V.unlock(pass):backup?await V.restore(pass,await backup.text(),M.validate):await V.create(pass,M.create(defaultPlan()));
+        const data=exists?await V.unlock(pass):cloud?
+          await cloud.first(pass,backup?await backup.text():null,M.create(defaultPlan()),remote.owner,!!remote.revision,loginCtrl.signal):
+          backup?await V.restore(pass,await backup.text(),M.validate):await V.create(pass,M.create(defaultPlan()));
         M.validate(data);if(session===ticket)open(data);
       }catch(err){
         if(session===ticket){V.lock();$('pfOpen').disabled=$('pfDemo').disabled=false;}
@@ -145,12 +177,85 @@
         <p class="hint">Вводите итоговое количество. Повторный ввод того же тикера заменяет позицию. Для облигаций указывайте рубли за штуку с НКД. Укажите остаток рублей отдельно, даже если он нулевой.</p>
       </form></details>`;
   }
+  function syncHTML(){
+    return `<section id="pfSync" class="card" aria-label="Облачная синхронизация">
+      <div class="pf-line">
+        <div><strong id="pfCloudLabel" role="status">Сверяю с облаком…</strong><small id="pfCloudTime"></small></div>
+        <button id="pfSyncNow">Сверить сейчас</button>
+      </div>
+      <a id="pfSignIn" href="/signin-with-chatgpt?return_to=%2F" target="_top" hidden>Войти через ChatGPT</a>
+      <div id="pfConflict" hidden>
+        <p>Автоматическое обновление приостановлено. Скачайте обе копии перед выбором. При замене останется выбранная версия, без объединения изменений.</p>
+        <div class="pf-actions"><button id="pfSaveLocal">Скачать с устройства</button><button id="pfSaveRemote">Скачать из облака</button></div>
+        <label>Пароль облачной копии, если отличается<input type="password" id="pfOtherPassword" maxlength="256" autocomplete="off"></label>
+        <div class="pf-actions"><button id="pfUseRemote">Открыть облачную версию</button><button id="pfUseLocal">Заменить облачную версию своей</button></div>
+      </div>
+      <details><summary>Как работает обмен</summary>
+        <p>Войдите на другом устройстве с тем же аккаунтом ChatGPT и паролем портфеля. Синхронизация идёт после сохранения и каждые 30 секунд при открытом портфеле. Для получения новых сделок держите QUIK и вкладку портфеля на ПК открытыми и разблокированными.</p>
+        <p>Котировки и ИПЦ обновляются на каждом устройстве. После отключения ПК в расчёт попадут только уже сохранённые позиции, сделки и остатки.</p>
+        <a href="/signout-with-chatgpt?return_to=%2F" target="_top">Выйти из аккаунта на этом устройстве</a>
+      </details>
+    </section>`;
+  }
+  function startSync(){
+    const ticket=session;
+    sync=cloud.start({
+      data:()=>state,busy:()=>busy||ticket!==session,
+      status({message,state:mode,stamp}){
+        if(session!==ticket)return;
+        $('pfCloudLabel').textContent=message;
+        $('pfCloudTime').textContent=stamp?'Облачная копия от '+stamp:'';
+        $('pfSync').dataset.state=mode;
+        $('pfConflict').hidden=mode!=='conflict';
+        $('pfSyncNow').hidden=mode==='conflict';$('pfSignIn').hidden=mode!=='auth';
+      },
+      async install(action,force){
+        if(busy||ticket!==session)throw new Error('Дождитесь сохранения.');
+        busy=true;
+        try{
+          const next=await action();
+          if(ticket!==session)throw new DOMException('','AbortError');
+          const changedPlan=JSON.stringify(next.plan)!==JSON.stringify(state.plan);
+          const changedWeights=JSON.stringify(next.weights)!==JSON.stringify(state.weights);
+          const changedPositions=M.ids.some(id=>JSON.stringify(next[id].holdings)!==JSON.stringify(state[id].holdings));
+          if(link&&(force||Object.entries(link.map).some(([id,code])=>next[id].quikId!==code||next[id].source!=='QUIK')))unlink();
+          state=next;
+          if(changedPlan||force){fillPlan(next.plan);$('pfPullNote').textContent='Параметры обновлены из облака.';}
+          if(changedWeights||force)for(const k of Object.keys(names))$('pfW'+k).value=next.weights?.[k]??'';
+          if(force||changedPositions)clearPreview();
+          render();
+          if(changedPositions||force)quotes();
+          return next;
+        }finally{if(ticket===session)busy=false;}
+      }
+    });
+    bind('pfSyncNow',()=>sync.refresh());
+    bind('pfSaveLocal',()=>$('pfBackup').click());
+    bind('pfSaveRemote',()=>download(sync.copy(),'cloud'));
+    bind('pfUseLocal',async()=>{
+      if(confirm('Заменить зашифрованную копию в облаке текущими данными устройства?'))await sync.choose('here');
+    });
+    bind('pfUseRemote',async()=>{
+      if(!confirm('Заменить данные этого браузера копией из облака?'))return;
+      const password=$('pfOtherPassword').value;$('pfOtherPassword').value='';
+      await sync.choose('there',password);
+    });
+  }
+  function download(text,tag){
+    if(!text)return;
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'application/json'}));
+    a.download='portfolio-'+tag+'-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+  }
   function open(data){
+    loginRequest?.abort();loginRequest=null;
     session++;state=data;lastActive=Date.now();day=today();
     panel.innerHTML=`<div class="pf-title"><h1>Мой портфель</h1>
       <div class="pf-actions"><button id="pfBackup" ${demo?'hidden':''}>Скачать копию</button><button id="pfLock">${demo?'Закрыть пример':'Заблокировать'}</button></div></div>
       <div id="pfStatus" role="status" hidden></div>
-      <p class="sub">${demo?'Пример на вымышленных суммах. Изменения не сохранятся.':'Данные хранятся в этом браузере. Автоблокировка через 15 минут бездействия.'}</p>
+      <p class="sub">${demo?'Пример на вымышленных суммах. Изменения не сохранятся.':(cloud?'':'Данные хранятся в этом браузере. ')+'Автоблокировка через 15 минут бездействия.'}</p>
+      <div id="pfOverview" hidden></div>
+      ${cloud&&!demo?syncHTML():''}
+      <div id="pfFreshness"></div>
       <div id="pfLinkBox" class="pf-line" hidden><span id="pfLinkState"></span><button id="pfUnlink">Отключить QUIK</button></div>
       ${demo?'':connectHTML()}
       <div class="pf-board">
@@ -191,10 +296,7 @@
         </div>
       </div>`;
     bind('pfLock',lock);
-    bind('pfBackup',()=>{
-      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([V.backup()],{type:'application/json'}));
-      a.download='portfolio-'+today()+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
-    });
+    bind('pfBackup',()=>download(V.current(),'local'));
     bind('pfFilter',()=>{filter=$('pfFilter').value;render();},'change');
     bind('pfRefresh',()=>quotes());bind('pfCpiReload',async()=>{await CPI.refresh();render();});
     bind('pfTransfer',()=>{
@@ -208,6 +310,7 @@
     if(!demo)bindImports();
     setupForms();
     render();quotes();
+    if(cloud&&!demo)startSync();
   }
   function fillPlan(p){
     for(const k of Object.keys(p)){
@@ -254,13 +357,13 @@
         const a=d[id];
         if(a.asOf>asOf)throw new Error('Выберите дату не раньше последних остатков.');
         a.holdings.forEach(h=>{h.asOf=h.asOf||a.asOf;h.source=h.source||a.source;});
-        if(type==='cash')a.cash=price;
+        if(type==='cash'){a.cash=price;a.cashAsOf=asOf;}
         else{
           const index=a.holdings.findIndex(h=>h.symbol===symbol||h.isin===symbol);
           const old=a.holdings[index];
           a.holdings[index<0?a.holdings.length:index]={symbol,name:old?.name||symbol,isin:old?.isin||'',price,quantity,type,asOf,source:'Вручную'};
         }
-        a.source='Вручную';a.asOf=asOf;a.updatedAt='';
+          a.source='Вручную';a.asOf=asOf;a.updatedAt='';a.updatedAtUtc='';
       })){
         $('pfQty').value=$('pfPrice').value=$('pfSymbol').value='';filter='all';$('pfFilter').value=filter;render();quotes();
         msg('Остаток записан.');
@@ -269,7 +372,7 @@
     bind('pfPositions',async e=>{
       const b=e.target.closest('button[data-remove]');if(!b)return;
       if(link?.map[b.dataset.id])throw new Error('Сначала отключите обновление QUIK.');
-      if(confirm('Удалить позицию из локального портфеля?'))await edit(d=>d[b.dataset.id].holdings.splice(+b.dataset.remove,1));
+      if(confirm(cloud&&!demo?'Удалить позицию на всех синхронизированных устройствах?':'Удалить позицию из локального портфеля?'))await edit(d=>d[b.dataset.id].holdings.splice(+b.dataset.remove,1));
     });
     bind('pfFlowForm',async()=>{
       const id=$('pfFlowAccount').value,amount=parseMoney($('pfAmount').value)*+$('pfFlowKind').value,date=$('pfFlowDate').value;
@@ -361,7 +464,7 @@
     $('pfLinkState').classList.toggle('pf-warning',!!problem||stale);
   }
   async function poll(){
-    if(!link||link.polling||busy||panel.hidden||document.hidden)return;
+    if(!link||link.polling||busy||sync?.blocked||panel.hidden||document.hidden)return;
     const ref=link;ref.polling=true;
     try{
       const file=await ref.handle.getFile();
@@ -373,25 +476,44 @@
       if(updatedAt<ref.updatedAt||batch.some(([id,s])=>!s||s.asOf<state[id].asOf))throw new Error();
       if(updatedAt===ref.updatedAt)return linkStatus();
       if(batch.some(([id,s])=>!s.holdings.length&&state[id].holdings.length))return linkStatus('Пустой состав. Проверьте его и подключите файл заново.');
+      // Avoid uploading a fresh ciphertext for every heartbeat from the file.
+      const duplicate=batch.every(([id,s])=>{
+        const a=state[id];
+        return a.source==='QUIK'&&a.asOf===s.asOf&&a.cash===s.cash&&
+          JSON.stringify(a.holdings)===JSON.stringify(s.holdings)&&JSON.stringify(a.warnings)===JSON.stringify(s.warnings)&&
+          s.trades.every(t=>a.trades.some(old=>old.id===t.id&&old.date===t.date))&&
+          Date.parse(updatedAt)-Date.parse(a.updatedAt)<300000;
+      });
+      if(duplicate){ref.updatedAt=updatedAt;return linkStatus();}
       if(await edit(d=>{for(const [id,s] of batch)M.ingest(d,id,'quik',s,true);})&&ref===link){ref.updatedAt=updatedAt;linkStatus();}
     }catch{if(ref===link)linkStatus('Не удалось обновить счёт. Проверьте файл и подключение.');}
     finally{ref.polling=false;}
   }
   async function quotes(){
     quoteRequest?.abort();
+    quoteLoading=false;
     const rows=M.valuation(state).rows;
     const label=$('pfQuoteState');
-    if(!rows.length||demo){label.textContent=demo?'В примере используются условные цены.':'';$('pfRefresh').disabled=true;return;}
+    if(!rows.length||demo){label.textContent=demo?'В примере используются условные цены.':'';$('pfRefresh').disabled=true;renderFreshness();return;}
     const req=quoteRequest=new AbortController();
-    label.textContent='Загружаю цены Мосбиржи…';lastRefresh=Date.now();
+    label.textContent='Загружаю цены Мосбиржи…';lastRefresh=Date.now();quoteLoading=true;renderFreshness();
     try{
       const result=await PortfolioQuotes.refresh(rows,{signal:req.signal});
       if(req.signal.aborted)return;
       result.forEach((q,i)=>{if(q)prices.set(M.priceKey(rows[i]),q);});
       const count=result.filter(Boolean).length;
+      if(count)quoteSuccess=Date.now();
       label.textContent='Найдено цен '+count+' из '+rows.length+' · '+new Date().toLocaleTimeString('ru-RU')+'. Отсутствующие или более старые цены не заменяют имеющиеся.';
       render();
     }catch{if(!req.signal.aborted)label.textContent='Биржа недоступна, оставлены последние цены.';}
+    finally{if(!req.signal.aborted){quoteLoading=false;renderFreshness();}}
+  }
+  function renderFreshness(){
+    if(!state)return;
+    const expanded=$('pfFreshness').querySelector('details')?.open;
+    PortfolioFreshness.render($('pfFreshness'),{data:state,filter,valuation:M.valuation(state,filter,prices),checkedAt:quoteSuccess,loading:quoteLoading,demo,now:Date.now()});
+    const detail=$('pfFreshness').querySelector('details');
+    if(expanded&&detail)detail.open=true;
   }
   function renderHoldings(){
     const v=M.valuation(state,filter,prices),ids=M.ids.filter(id=>filter==='all'||filter===id);
@@ -430,6 +552,10 @@
     const next=current?.due===todayISO&&current.remaining>0?current:r.next;
     const pendingCheck=!r.reviewed&&!!r.overdue;
     const diff=v.total-r.planValue;
+    const overview=$('pfOverview');
+    overview.hidden=!v.active;
+    overview.innerHTML=`<div><span>${v.complete?'Всего на счетах':'Частичная оценка'}</span><strong>${money(v.total)}</strong></div>
+      <div><span>${next?'Взнос к '+date(next.due):'По графику'}</span><b>${next?money(next.remaining):'Нет платежей'}</b></div>`;
     const bar=Math.min(100,Math.max(0,100*r.paid/(r.planned||1)));
     $('pfProgress').innerHTML=`<div class="pf-line"><h3>Взносы к ${date(todayISO)}</h3><span>${money(r.paid)} из ${money(r.planned)}</span></div>
       ${r.planned?`<div class="pf-bar"><i class="pf-stock" style="width:${bar}%"></i></div>`:''}
@@ -492,7 +618,7 @@
   }
   function render(){
     if(!state)return;
-    renderHoldings();renderPlan();
+    renderHoldings();renderPlan();renderFreshness();
   }
   ['pointerdown','keydown','input','wheel','pointermove'].forEach(event=>document.addEventListener(event,()=>{if(!panel.hidden)lastActive=Date.now();},{passive:true}));
   function tick(){
@@ -505,6 +631,7 @@
       render();CPI.refresh();
     }
     if(!demo&&Date.now()-lastRefresh>900000)quotes();
+    else renderFreshness();
     poll();
   }
   setInterval(tick,15000);

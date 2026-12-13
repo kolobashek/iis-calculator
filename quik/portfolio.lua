@@ -190,7 +190,7 @@ local function snapshot()
     table.sort(accounts,function(x,y) return x.accountId < y.accountId end)
     assert(#accounts > 0 and isConnected() == 1 and running)
     return json({version=1,asOf=date(getTradeDate()) or os.date("%Y-%m-%d"),
-        updatedAt=os.date("%Y-%m-%dT%H:%M:%S"),accounts=accounts})
+        updatedAt=os.date("%Y-%m-%dT%H:%M:%S"),updatedAtUtc=os.date("!%Y-%m-%dT%H:%M:%SZ"),accounts=accounts})
 end
 
 local function refresh()

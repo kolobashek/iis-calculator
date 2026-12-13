@@ -9,6 +9,11 @@
     return new Date(Date.UTC(y,m,d)).toISOString().slice(0,10);
   }
   const validDate=d=>typeof d==='string'&&/^(19|20|21)\d\d-\d\d-\d\d$/.test(d)&&Number.isFinite(Date.parse(d))&&new Date(d).toISOString().slice(0,10)===d;
+  // Only timestamps with an explicit zone are comparable across a PC and phone.
+  const timestamp=s=>typeof s==='string'&&validDate(s.slice(0,10))&&/^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/.test(s)&&Number.isFinite(Date.parse(s))?Date.parse(s):null;
+  const utcTimestamp=s=>typeof s==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)?timestamp(s):null;
+  const validOptionalUtc=s=>s===undefined||s===''||utcTimestamp(s)!==null;
+  const moscowDay=ms=>new Date(ms+3*60*60*1000).toISOString().slice(0,10);
   const num=n=>Number.isFinite(n)&&Math.abs(n)<=1e15;
   const str=s=>typeof s==='string'&&s.length<=512;
   const ensure=(ok,message='Проверьте формат и содержимое файла.')=>{if(!ok)throw new Error(message);};
@@ -21,7 +26,7 @@
   function create(plan){return {version:1,plan,checked:'',iis:empty(),broker:empty(),weights:null};}
   function validateAccount(a){
     ensure(a&&(a.cash===null||num(a.cash))&&Array.isArray(a.holdings)&&a.holdings.length<=5000&&
-      Array.isArray(a.trades)&&a.trades.length<=100000&&Array.isArray(a.warnings)&&a.warnings.every(str));
+      Array.isArray(a.trades)&&a.trades.length<=100000&&Array.isArray(a.warnings)&&a.warnings.every(str)&&validOptionalUtc(a.updatedAtUtc));
     for(const h of a.holdings){
       ensure(h&&str(h.symbol)&&h.symbol&&str(h.name)&&(!h.isin||str(h.isin))&&types.includes(h.type)&&num(h.quantity)&&h.quantity!==0&&
         (h.price===null||num(h.price)&&h.price>=0)&&(!h.asOf||validDate(h.asOf)));
@@ -40,13 +45,13 @@
   function quik(text){
     const doc=JSON.parse(text.replace(/^\uFEFF/,''));
     ensure(doc?.version===1&&validDate(doc.asOf)&&str(doc.updatedAt)&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(doc.updatedAt)&&
-      Number.isFinite(Date.parse(doc.updatedAt))&&Array.isArray(doc.accounts)&&doc.accounts.length&&doc.accounts.length<=100,'Выберите portfolio-quik.json, созданный скриптом QUIK.');
+      Number.isFinite(Date.parse(doc.updatedAt))&&validOptionalUtc(doc.updatedAtUtc)&&Array.isArray(doc.accounts)&&doc.accounts.length&&doc.accounts.length<=100,'Выберите portfolio-quik.json, созданный скриптом QUIK.');
     const seen=new Set();
     return doc.accounts.map(a=>{
       validateAccount(a);
       ensure(str(a.accountId)&&a.accountId&&str(a.accountHint)&&!seen.has(a.accountId));
       seen.add(a.accountId);
-      return {...a,asOf:doc.asOf,updatedAt:doc.updatedAt,flows:[],hasFlows:false};
+      return {...a,asOf:doc.asOf,updatedAt:doc.updatedAt,updatedAtUtc:doc.updatedAtUtc||'',flows:[],hasFlows:false};
     });
   }
   // Multiset union keeps two identical real transfers while removing an overlapping report.
@@ -68,9 +73,12 @@
       a[binding]=s.accountId;
     }
     if(positions){
-      ensure(validDate(s.asOf)&&s.asOf>=a.asOf&&(!s.updatedAt||!a.updatedAt||s.updatedAt>=a.updatedAt),'Этот снимок старше уже загруженного. Загрузите только историю.');
+      ensure(validOptionalUtc(s.updatedAtUtc));
+      const incomingUtc=utcTimestamp(s.updatedAtUtc),previousUtc=utcTimestamp(a.updatedAtUtc);
+      const newer=incomingUtc!==null&&previousUtc!==null?incomingUtc>=previousUtc:!s.updatedAt||!a.updatedAt||s.updatedAt>=a.updatedAt;
+      ensure(validDate(s.asOf)&&s.asOf>=a.asOf&&newer,'Этот снимок старше уже загруженного. Загрузите только историю.');
       ensure(s.holdings.length||s.cash!==null,'Нет остатков для обновления позиций.');
-      a.holdings=s.holdings;a.cash=s.cash;a.asOf=s.asOf;a.updatedAt=s.updatedAt||'';
+      a.holdings=s.holdings;a.cash=s.cash;a.cashAsOf=s.asOf;a.asOf=s.asOf;a.updatedAt=s.updatedAt||'';a.updatedAtUtc=s.updatedAtUtc||'';
       a.source=kind==='quik'?'QUIK':'Сбер';a.warnings=s.warnings;a.partial=!!s.partial;
     }
     const before=a.flows.length;
@@ -92,7 +100,17 @@
       cash+=a.cash||0;
       a.holdings.forEach((h,index)=>{
         const quote=quotes.get(priceKey(h)),date=h.asOf||a.asOf;
-        const use=quote&&quote.asOf.slice(0,10)>=date&&!(a.source==='QUIK'&&h.price!==null&&quote.asOf.slice(0,10)===date);
+        const quoteTime=timestamp(quote?.asOf),isMoex=/^MOEX(?:\s|$)/i.test(quote?.source||'');
+        // A public ISS check can be newer than the price it carries. Allow for
+        // the 15-minute delay, and compare calendar dates in Moscow, not the phone's zone.
+        const effectiveTime=quoteTime===null?null:quoteTime-(isMoex?15*60*1000:0);
+        const quoteDay=effectiveTime===null?(validDate(quote?.asOf)?quote.asOf:''):moscowDay(effectiveTime);
+        const source=h.source||a.source;
+        let use=!!quote&&quoteDay>=date&&!!quoteDay;
+        if(use&&source==='QUIK'&&h.price!==null){
+          const recorded=utcTimestamp(a.updatedAtUtc);
+          use=recorded===null?quoteDay>date:effectiveTime!==null?effectiveTime>recorded:quoteDay>moscowDay(recorded);
+        }
         const price=use?quote.price:h.price,value=price===null?null:round(h.quantity*price);
         if(value===null)complete=false;
         sums[h.type]+=value||0;
