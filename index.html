@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="./portfolio-freshness.css">
 <link rel="stylesheet" href="./portfolio-mobile.css">
 <link rel="stylesheet" href="./portfolio-sync.css">
+<link rel="stylesheet" href="./portfolio-dashboard.css">
 <style>
   :root{
     --bg:#0e1a2b; --card:#152a45; --card2:#1b3557; --accent:#2dd4bf; --accent2:#60a5fa;
@@ -160,6 +161,7 @@
       <div class="field">
         <label>Стартовый капитал, ₽</label>
         <input type="text" inputmode="decimal" id="startCap" value="0" class="money-input" autocomplete="off">
+        <div id="pfCapitalSource" class="hint" hidden></div>
       </div>
       <div class="field">
         <label>Взнос в месяц, ₽</label>
@@ -1222,6 +1224,7 @@ render();
 <script src="portfolio-sber.js"></script>
 <script src="portfolio-quotes.js"></script>
 <script src="portfolio-model.js"></script>
+<script src="portfolio-import.js"></script>
 <script src="portfolio-freshness.js"></script>
 <script src="portfolio-sync.js"></script>
 <script src="portfolio.js"></script>

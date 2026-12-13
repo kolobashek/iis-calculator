@@ -1,0 +1,111 @@
+/* Portfolio workspace */
+#portfolioPanel{--pf-border:#2d4d70;--pf-quiet:#aec6df;--pf-deep:#10233a}
+#portfolioPanel :is(#pfAssets,#pfSchedule,#pfPayments,#pfPlanning,#pfConnect,#pfFixes,#pfManual){scroll-margin-top:16px}
+#portfolioPanel .pf-opening{padding:32px;text-align:center;color:var(--pf-quiet)}
+#portfolioPanel #pfSessionText{font-size:13px;margin:0 0 16px}
+#portfolioPanel .pf-trust{margin:18px 0 4px;line-height:1.45}
+#portfolioPanel #pfOverview{padding:21px 24px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:16px 24px;background:linear-gradient(115deg,#113e4a,#142d49 78%);border-color:#2d6171}
+#pfOverview>div{grid-template-rows:auto 1fr;align-self:stretch}
+#pfOverview b,#pfOverview strong,.pf-import-fields strong,.pf-import-totals strong{overflow-wrap:anywhere}
+#pfImportRows .pf-line strong{overflow-wrap:anywhere;flex:1;min-width:0}
+#portfolioPanel #pfImportResult{scroll-margin-top:94px}
+#portfolioPanel #pfSettings{scroll-margin-top:94px}
+#portfolioPanel #pfEarly{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 18px;font-size:14px;background:#142e49;border:1px solid #335478;border-radius:12px;margin:12px 0}
+#portfolioPanel #pfEarly>div{flex:1 1 400px}
+#portfolioPanel #pfEarly p{margin:5px 0 0;color:#c5dbe6;line-height:1.55}
+#portfolioPanel #pfEarly button{min-height:44px}
+#pfOverview b{font-size:clamp(16px,1.35vw,22px);align-self:center}
+#pfOverview strong{font-size:clamp(21px,1.8vw,29px);align-self:center}
+#pfOverview span{font-size:14px;color:#c0d8e6}
+#portfolioPanel .pf-jump{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 15px}
+#portfolioPanel .pf-jump button{font-size:14px;font-weight:600;min-height:40px}
+#portfolioPanel .pf-jump button:not(.pf-main){background:#152a45;border-color:#2e5076}
+#portfolioPanel .pf-jump button:hover{border-color:var(--accent)}
+#portfolioPanel #pfConnect,#portfolioPanel #pfDates,#portfolioPanel #pfSync{border:1px solid var(--pf-border);padding:14px 18px;margin:10px 0;border-radius:12px}
+#pfDatesLabel{font-size:13px;color:var(--pf-quiet);margin-left:8px;font-weight:400}
+#portfolioPanel #pfFreshness{margin-bottom:0}
+#portfolioPanel .pf-fresh{margin:10px 0 0;background:var(--pf-deep)}
+#portfolioPanel #pfSync{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 20px}
+#portfolioPanel #pfSync .pf-line{flex-wrap:wrap;gap:8px 20px;justify-content:flex-start}
+#portfolioPanel #pfSync .pf-line>div{flex:auto}
+#portfolioPanel #pfSync details{border:none;margin:0;padding:0}
+#portfolioPanel #pfSync details[open],#pfConflict{flex-basis:100%}
+#portfolioPanel #pfSync details[open]{border-top:1px solid var(--pf-border);padding-top:10px}
+#portfolioPanel #pfConnect>summary{color:#daf1ff}
+#portfolioPanel #pfDrop{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:16px 20px;gap:16px;border:1px dashed #42799f;background:#102840;border-radius:12px;margin:14px 0;color:var(--pf-quiet);font-size:14px}
+#portfolioPanel #pfDrop h3{margin:0 0 4px;color:#eff8ff}
+#portfolioPanel #pfDrop.pf-drag{border-color:var(--accent);background:#143c4b}
+#portfolioPanel label.pf-file-btn{display:inline-flex;align-items:center;justify-content:center;position:relative;overflow:hidden;padding:10px 16px;border:1px solid #2dd4bf;border-radius:8px;background:#2dd4bf;color:#062e32;cursor:pointer;font-size:14px;line-height:1.4;font-weight:650;margin:0;min-height:44px}
+#portfolioPanel .pf-file-btn input[type=file]{opacity:0;width:100%;height:100%;position:absolute;inset:0;cursor:pointer;margin:0}
+#portfolioPanel .pf-file-btn:focus-within{outline:2px solid white;outline-offset:3px}
+#portfolioPanel .pf-file-btn:hover{background:#75ebd8}
+#portfolioPanel label.pf-file-btn.secondary{background:var(--card2);border-color:#40638d;color:#dcebf7}
+#portfolioPanel .pf-choices,.pf-choices>div{display:flex;justify-content:space-between;align-items:end;flex-wrap:wrap;gap:10px}
+#portfolioPanel .pf-choices button{min-height:44px}
+#portfolioPanel .pf-choices label{margin:0}
+#portfolioPanel .pf-help{margin-top:14px}
+#portfolioPanel .pf-help p{font-size:14px;max-width:90ch}
+#portfolioPanel #pfPreview{margin-bottom:20px;scroll-margin-top:70px}
+#pfImportRows{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(445px,100%),1fr))}
+.pf-import-row{min-width:0;background:var(--pf-deep);padding:16px;border-radius:12px;border:1px solid #305678}
+.pf-import-row>.pf-line{flex-wrap:nowrap!important}
+.pf-import-row>.pf-line>strong{font-size:15px;min-width:0}
+.pf-dim{color:var(--pf-quiet);font-weight:400}
+#portfolioPanel .pf-import-row .pf-remove,#portfolioPanel #pfCloseResult{padding:3px 10px;font-size:20px;line-height:1.25;color:#c8dcec}
+#portfolioPanel .pf-import-row .pf-list{font-size:14px;line-height:1.65}
+.pf-import-fields,.pf-import-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0;align-items:start}
+#portfolioPanel .pf-import-fields label{margin:0}
+.pf-import-fields span,.pf-import-totals span{font-size:14px;display:block;color:var(--pf-quiet)}
+.pf-import-fields strong,.pf-import-totals strong,.pf-import-totals b{font-size:16px;display:block;margin-top:8px}
+.pf-import-totals{border-radius:10px;background:#123d47;padding:16px 20px}
+.pf-import-totals div:nth-child(2) strong{font-size:21px;color:#99f5de}
+.pf-mode{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pf-mode span{font-size:13px;color:#9be2d8}
+#portfolioPanel #pfImportResult,#portfolioPanel #pfFixes{padding:14px 18px;border-radius:12px;margin:12px 0;background:#123640;border:1px solid #2c6e71}
+#portfolioPanel #pfImportResult h3,#portfolioPanel #pfFixes h3{margin:0;color:#91efdb;font-size:17px}
+#portfolioPanel #pfImportResult p{font-size:14px;margin:4px 0;color:#d7e9ef}
+#portfolioPanel #pfFixes{background:#322d2c;border-color:#675339}
+#portfolioPanel #pfFixes h3{color:#ffcb86}
+#portfolioPanel #pfFixes .pf-line{gap:10px;margin-top:12px;font-size:14px}
+#portfolioPanel .pf-title .pf-actions button{font-size:14px}
+#portfolioPanel #pfManual summary,#portfolioPanel #pfSettings summary,#portfolioPanel #pfBalance summary,#portfolioPanel #pfConnect summary{font-size:15px}
+#portfolioPanel #pfSummary .pf-total{font-size:26px}
+#portfolioPanel .pf-import-row small{font-size:13px}
+#portfolioPanel #pfLogin .pf-actions{gap:8px}
+#portfolioPanel #pfLogin button{min-height:44px}
+@media(min-width:1050px){
+  #portfolioPanel .pf-gate{margin:5vh auto 0}
+  #portfolioPanel .pf-intro h3{font-size:18px}
+  .pf-board{grid-template-columns:minmax(0,1.12fr) minmax(0,1fr)}
+}
+@media(max-width:700px){
+  #portfolioPanel :is(#pfAssets,#pfSchedule,#pfPayments,#pfPlanning,#pfConnect,#pfFixes,#pfManual){scroll-margin-top:86px}
+  #portfolioPanel .pf-title .pf-actions{width:auto;flex-wrap:wrap}
+  #portfolioPanel .pf-title .pf-actions button{font-size:13px;flex:1 1 auto;padding:9px}
+  #portfolioPanel #pfOverview{grid-template-columns:repeat(2,minmax(0,1fr));padding:16px;gap:12px}
+  #pfOverview>div:first-child{grid-column:1/-1;border-bottom:1px solid #33586b;padding-bottom:12px}
+  #pfOverview>div:first-child strong{font-size:28px}
+  #pfOverview span{font-size:13px}
+  #portfolioPanel .pf-jump{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  #portfolioPanel .pf-jump .pf-main{padding:9px 5px}
+  #pfOverview>div:nth-child(2):nth-last-child(3){grid-column:1/-1}
+  #pfOverview b{font-size:15px}
+  #portfolioPanel .pf-jump button{min-height:44px}
+  #portfolioPanel #pfConnect,#portfolioPanel #pfDates,#portfolioPanel #pfSync,#portfolioPanel #pfImportResult,#portfolioPanel #pfFixes{padding:9px 13px}
+  #portfolioPanel #pfDatesLabel{display:block;margin:6px 0 0;font-size:13px}
+  #portfolioPanel .pf-choices>div,#portfolioPanel .pf-choices>label,#portfolioPanel .pf-choices button,#portfolioPanel label.pf-file-btn{width:100%;max-width:none}
+  #portfolioPanel #pfDrop{padding:14px}
+  .pf-import-fields,.pf-import-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .pf-import-fields label,.pf-import-totals div:last-child{grid-column:1/-1}
+  .pf-import-row,.pf-import-totals{padding:12px}
+  #portfolioPanel #pfSync{display:block}
+  #portfolioPanel #pfSync .pf-line{gap:6px}
+  #portfolioPanel #pfSync details summary{padding-bottom:0;min-height:auto}
+  #portfolioPanel .pf-import-row .pf-list{font-size:13px}
+  #portfolioPanel .pf-mode label.toggle{margin:0}
+  #portfolioPanel .pf-mode{margin:10px 0}
+  #portfolioPanel #pfPreview .pf-actions button{flex:1 1 auto}
+  #portfolioPanel .pf-gate .card{padding:18px}
+  #portfolioPanel .pf-title .pf-actions{width:100%}
+  #portfolioPanel .pf-import-row .pf-remove{min-height:38px;min-width:38px}
+}

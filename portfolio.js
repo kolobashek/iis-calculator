@@ -1,13 +1,13 @@
 // Private portfolio. Imported text is escaped at the presentation boundary.
 (()=>{
   'use strict';
-  const M=PortfolioModel,V=PortfolioVault,panel=$('portfolioPanel');
+  const M=PortfolioModel,V=PortfolioVault,I=PortfolioImport,panel=$('portfolioPanel');
   const cloud=window.PortfolioSync;
   let sync=null,loginRequest=null,quoteSuccess=0,quoteLoading=false;
   const accounts={iis:'ИИС-3',broker:'Брокерский'};
   const names={stock:'Акции',bond:'Облигации',fund:'Фонды',other:'Прочее',cash:'Рубли'};
   const esc=v=>String(v??'').replace(/[<>&"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const money=n=>n==null?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+  const money=n=>n==null?'—':n.toLocaleString('ru-RU',{maximumFractionDigits:2})+'\u00a0₽';
   const percent=n=>n.toLocaleString('ru-RU',{maximumFractionDigits:2})+'%';
   const date=d=>d?d.slice(0,10).split('-').reverse().join('.'):'—';
   const monthLabel=d=>d.slice(0,7).split('-').reverse().join('.');
@@ -19,6 +19,7 @@
   const cashField=(id,label)=>field(id,label,'text','data-money inputmode="decimal" maxlength="24" autocomplete="off"');
   const numberField=(id,label,lo=-20,hi=50)=>field(id,label,'number',`step="any" min="${lo}" max="${hi}"`);
   let state=null,demo=false,filter='all',session=0,busy=false,pending=null,link=null,quoteRequest=null;
+  let reading=0,autoCapital=true,capitalBusy=false,receipt=null;
   let lastActive=Date.now(),prices=new Map(),copied=null,day=today(),lastRefresh=0;
   const msg=(t,bad=false)=>{
     const out=$('pfStatus');
@@ -42,7 +43,7 @@
       change(data);M.validate(data);
       if(!demo)await V.save(data);
       if(ticket!==session)return false;
-      state=data;sync?.changed();render();return true;
+      state=data;receipt=null;sync?.changed();render();return true;
     }finally{if(ticket===session)busy=false;}
   }
   function defaultPlan(){
@@ -57,14 +58,31 @@
       flows:[[-3,15,18000],[-2,19,18000],[-1,10,7000],[-1,24,5000]].map(([i,n,amount])=>({date:M.shift(anchor,i).slice(0,8)+n,amount,source:'Пример'}))};
     d.checked=today();return d;
   }
-  function lock(){
+  function closeSession(revoke){
     sync?.stop();sync=null;loginRequest?.abort();loginRequest=null;quoteSuccess=0;quoteLoading=false;
-    session++;V.lock();quoteRequest?.abort();quoteRequest=null;prices.clear();
+    session++;if(revoke)V.lock();else V.idle();quoteRequest?.abort();quoteRequest=null;prices.clear();
+    reading=0;receipt=null;
     state=null;demo=false;filter='all';pending=null;link=null;busy=false;lastRefresh=0;
-    if(copied&&$('startCap').value===copied.value){
-      $('startCap').value=copied.old;$('startCap').dispatchEvent(new Event('input'));
-    }
-    copied=null;
+    releaseCapital();panel.replaceChildren();
+  }
+  function lock(){
+    closeSession(!demo);login();
+  }
+  async function restoreSession(){
+    if(!V.exists())return login();
+    const ticket=++session;
+    panel.innerHTML='<div class="pf-opening" role="status">Открываю портфель…</div>';
+    const ctrl=loginRequest=new AbortController();
+    try{
+      const owner=cloud?(await cloud.inspect(ctrl.signal)).owner:'';
+      if(ticket!==session)return;
+      const data=await V.resume(M.validate,owner);
+      if(ticket!==session)return;
+      if(data){open(data);return;}
+    }catch{if(ticket!==session)return;}
+    login();
+  }
+  function login(){
     const exists=V.exists(),ticket=session;
     let remote=null;
     panel.innerHTML=`<div class="pf-title"><h1>Мой портфель</h1></div>
@@ -75,20 +93,20 @@
           <p id="pfLoginText">${exists?cloud?'Введите пароль портфеля. После входа изменения сверятся с облаком.':'Откройте сохранённые в этом браузере счета и план.':cloud?'Проверяю, есть ли данные в вашем аккаунте.':'Придумайте отдельный пароль для этого браузера. Пароль от Сбера здесь не нужен.'}</p>
           ${field('pfPassword',exists?'Пароль портфеля':'Пароль портфеля · от 8 символов','password','minlength="8" maxlength="256" autocomplete="'+(exists?'current-password':'new-password')+'"')}
           ${exists?'':field('pfRepeat','Повторите пароль','password','minlength="8" maxlength="256" autocomplete="new-password"')}
+          <label class="toggle pf-trust"><input id="pfTrust" type="checkbox">Запомнить на этом устройстве на 7 дней</label>
+          <p class="hint">При обновлении страницы пароль вводить заново не нужно. После 15 минут бездействия портфель заблокируется. На общем устройстве оставьте галочку снятой.</p>
           <div class="pf-actions"><button class="pf-main" id="pfOpen" ${cloud&&!exists?'disabled':''}>${exists?'Войти':'Создать портфель'}</button>
           <button type="button" id="pfDemo">Посмотреть пример</button></div>
           <p class="hint">${cloud?'В облако отправляется зашифрованная копия. Пароль портфеля остаётся на устройстве.':'Данные шифруются на этом устройстве. После очистки браузера для восстановления нужны копия и пароль.'} Сбросить забытый пароль нельзя.</p>
-          ${cloud?'<div id="pfLoginRetry" hidden><button type="button" id="pfRetry">Повторить</button> <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Войти через ChatGPT</a></div>':'<p class="hint">Для переноса на другое устройство откройте портфель и выберите «Скачать копию». В личном приложении выберите «Восстановить из копии» при первом входе.</p>'}
+          ${cloud?'<div id="pfLoginRetry" hidden><button type="button" id="pfRetry">Повторить</button> <a href="/signin-with-chatgpt?return_to=%2F" target="_top">Войти через ChatGPT</a></div>':''}
           ${exists?'':`<details><summary>Восстановить из копии</summary><p class="hint">Выберите зашифрованную копию и дважды введите её пароль выше.</p><input id="pfBackupFile" type="file" accept=".json" aria-label="Резервная копия"></details>`}
         </form>
         <section class="card pf-intro"><h2>${cloud?'На телефоне и компьютере':'СберИнвестиции'}</h2>
           ${cloud?'<p>Открывайте эту страницу под одним аккаунтом ChatGPT. На телефоне котировки и инфляция обновляются независимо от ПК. Состав останется на дату последней синхронизации.</p><p class="hint">Для быстрого доступа выберите в меню браузера «На главный экран».</p>':''}
-          <h3>Оба счёта в одном плане</h3>
-          <p>Загрузите HTML-отчёты Сбера для ИИС-3 и брокерского счёта. Можно начать с ручного ввода.</p>
-          <h3>Обновление на компьютере</h3>
-          <p>Войдите в настольный <a href="https://www.sberbank.ru/ru/person/investments/broker_service/quik?tab=faq" rel="noreferrer" target="_blank">QUIK Сбера</a> и подключите локальный файл позиций. Цены доступны и отдельно с Мосбиржи.</p>
-          <h3>План и факт по месяцам</h3>
-          <p>Сверьте переводы, посмотрите влияние инфляции и узнайте, как скорректировать взнос для выхода на пенсию.</p>
+          <h3>ИИС и брокерский счёт</h3>
+          <p>Выберите сразу два отчёта Сбера. До сохранения вы увидите сумму по каждому счёту и общий итог.</p>
+          <h3>Ваш план</h3>
+          <p>Проверьте взносы по датам и узнайте, сколько осталось внести для достижения цели.</p>
         </section>
       </div>`;
     const loginCtrl=loginRequest=new AbortController();
@@ -125,9 +143,18 @@
         const data=exists?await V.unlock(pass):cloud?
           await cloud.first(pass,backup?await backup.text():null,M.create(defaultPlan()),remote.owner,!!remote.revision,loginCtrl.signal):
           backup?await V.restore(pass,await backup.text(),M.validate):await V.create(pass,M.create(defaultPlan()));
-        M.validate(data);if(session===ticket)open(data);
+        M.validate(data);
+        if(session!==ticket)return;
+        const trust=$('pfTrust').checked;
+        const owner=cloud?(remote?.owner||(await cloud.inspect(loginCtrl.signal).catch(()=>null))?.owner):'';
+        if(session!==ticket)return;
+        if(!trust&&V.trusted())await V.forget();
+        const remembered=await V.remember(trust,owner||'').catch(()=>false);
+        if(session!==ticket)return;
+        open(data);
+        if(!remembered)msg('Браузер не сохранил доступ. После обновления может понадобиться пароль.',true);
       }catch(err){
-        if(session===ticket){V.lock();$('pfOpen').disabled=$('pfDemo').disabled=false;}
+        if(session===ticket){V.idle();$('pfOpen').disabled=$('pfDemo').disabled=false;}
         throw err;
       }
     },'submit');
@@ -150,18 +177,25 @@
       </form></details>`;
   }
   function connectHTML(){
-    return `<details class="card" id="pfConnect" ${!state.iis.asOf&&!state.broker.asOf?'open':''}><summary>Подключить СберИнвестиции</summary>
-      <label class="pf-select">Куда загрузить данные<select id="pfTarget">${options(accounts)}</select></label>
-      <div class="pf-pair">
-        <div><h3>История и пополнения</h3><p>В СберИнвестициях откройте «Профиль» → «Отчёты и выписки» → «Брокерские отчёты». Выберите период с начала плана и формат HTML. Загрузите по одному отчёту на каждый счёт.</p>
-        <label>Отчёт Сбера в рублях<input type="file" id="pfReport" accept=".html,.htm"></label></div>
-        <div><h3>Текущие позиции через QUIK</h3>
-        <p>Войдите в QUIK Сбера на ПК. Сохраните <a href="quik/portfolio.lua" download="portfolio.lua">скрипт для QUIK</a> в личную папку, запустите в «Сервисы» → «Lua скрипты». Выберите созданный рядом portfolio-quik.json. <a href="https://github.com/kolobashek/iis-calculator/blob/main/quik/README.md" target="_blank" rel="noreferrer">Инструкция</a></p>
-        <button id="pfLink" ${typeof window.showOpenFilePicker==='function'?'':'hidden'}>Подключить файл QUIK</button>
-        <label>Разовая загрузка JSON<input id="pfFile" type="file" accept=".json"></label></div>
+    return `<details class="card" id="pfConnect" ${!state.iis.asOf&&!state.broker.asOf?'open':''}>
+      <summary>Загрузить данные Сбера</summary>
+      <div id="pfDrop">
+        <div><h3>Отчёты СберИнвестиций</h3><span>Выберите один или несколько HTML-отчётов. Можно перетащить их сюда.</span></div>
+        <label class="pf-file-btn" id="pfReportButton">Выбрать файлы<input type="file" id="pfReport" multiple accept=".html,.htm,.json" aria-label="Выбрать отчёты"></label>
       </div>
-      <p class="hint">Автообновление раз в 15 секунд доступно в Chrome и Edge на компьютере, пока портфель открыт. QUIK передаёт остатки и доступные сделки. Для пополнений нужен отчёт или ручной ввод. Исходные файлы на диске не зашифрованы, храните их в личной папке.</p>
       <div id="pfPreview" hidden></div>
+      <div class="pf-choices">
+        <label class="pf-select">Первый счёт для загрузки<select id="pfTarget">${options(accounts)}</select></label>
+        <div><button id="pfLink" ${typeof window.showOpenFilePicker==='function'?'':'hidden'}>Подключить QUIK</button>
+        <label class="pf-file-btn secondary">Загрузить JSON<input id="pfFile" type="file" multiple accept=".json" aria-label="Разовая загрузка QUIK"></label></div>
+      </div>
+      <details class="pf-help"><summary>Где взять отчёт или настроить QUIK</summary>
+        <p>Если ранее вы перепутали ИИС и брокерский счёт, можно поменять их местами вместе со всеми операциями и привязками договоров.</p>
+        <button id="pfSwap">Поменять счета местами</button>
+        <p>В СберИнвестициях выберите «Профиль» → «Отчёты и выписки» → «Брокерские отчёты». Для истории пополнений закажите HTML с начала плана по каждому счёту.</p>
+        <p>На ПК войдите в QUIK Сбера и сохраните <a href="quik/portfolio.lua" download="portfolio.lua">скрипт</a> в личную папку. Запустите его в «Сервисы» → «Lua скрипты» и подключите файл portfolio-quik.json. <a href="https://github.com/kolobashek/iis-calculator/blob/main/quik/README.md" target="_blank" rel="noreferrer">Подробная инструкция</a></p>
+        <p>Открытый портфель в Chrome или Edge на ПК проверяет файл раз в 15 секунд. После перезагрузки подключите его заново. QUIK передаёт остатки и доступные сделки. Пополнения возьмите из отчёта. Исходные файлы на диске не зашифрованы.</p>
+      </details>
     </details>`;
   }
   function manualHTML(){
@@ -190,15 +224,16 @@
         <label>Пароль облачной копии, если отличается<input type="password" id="pfOtherPassword" maxlength="256" autocomplete="off"></label>
         <div class="pf-actions"><button id="pfUseRemote">Открыть облачную версию</button><button id="pfUseLocal">Заменить облачную версию своей</button></div>
       </div>
-      <details><summary>Как работает обмен</summary>
+      <details><summary>Обмен и настройки</summary>
         <p>Войдите на другом устройстве с тем же аккаунтом ChatGPT и паролем портфеля. Синхронизация идёт после сохранения и каждые 30 секунд при открытом портфеле. Для получения новых сделок держите QUIK и вкладку портфеля на ПК открытыми и разблокированными.</p>
         <p>Котировки и ИПЦ обновляются на каждом устройстве. После отключения ПК в расчёт попадут только уже сохранённые позиции, сделки и остатки.</p>
-        <a href="/signout-with-chatgpt?return_to=%2F" target="_top">Выйти из аккаунта на этом устройстве</a>
+        <a id="pfSignOut" href="/signout-with-chatgpt?return_to=%2F" target="_top">Выйти из аккаунта на этом устройстве</a>
       </details>
     </section>`;
   }
   function startSync(){
     const ticket=session;
+    $('pfSignOut').addEventListener('click',()=>V.lock());
     sync=cloud.start({
       data:()=>state,busy:()=>busy||ticket!==session,
       status({message,state:mode,stamp}){
@@ -222,7 +257,8 @@
           state=next;
           if(changedPlan||force){fillPlan(next.plan);$('pfPullNote').textContent='Параметры обновлены из облака.';}
           if(changedWeights||force)for(const k of Object.keys(names))$('pfW'+k).value=next.weights?.[k]??'';
-          if(force||changedPositions)clearPreview();
+          if(force||changedPositions)receipt=null;
+          if(pending&&!reading)preview();
           render();
           if(changedPositions||force)quotes();
           return next;
@@ -249,27 +285,41 @@
   function open(data){
     loginRequest?.abort();loginRequest=null;
     session++;state=data;lastActive=Date.now();day=today();
+    autoCapital=!demo&&!parseMoney($('startCap').value);
     panel.innerHTML=`<div class="pf-title"><h1>Мой портфель</h1>
-      <div class="pf-actions"><button id="pfBackup" ${demo?'hidden':''}>Скачать копию</button><button id="pfLock">${demo?'Закрыть пример':'Заблокировать'}</button></div></div>
+      <div class="pf-actions">
+        <button id="pfBackup" ${demo?'hidden':''}>Скачать копию</button>
+        <button id="pfForget" ${demo||!V.trusted()?'hidden':''}>Забыть устройство</button>
+        <button id="pfLock">${demo?'Закрыть пример':'Заблокировать'}</button></div></div>
       <div id="pfStatus" role="status" hidden></div>
-      <p class="sub">${demo?'Пример на вымышленных суммах. Изменения не сохранятся.':(cloud?'':'Данные хранятся в этом браузере. ')+'Автоблокировка через 15 минут бездействия.'}</p>
+      <p class="sub" id="pfSessionText">${demo?'Пример на вымышленных суммах. Изменения не сохранятся.':V.trusted()?'Доверенное устройство. Кнопка «Заблокировать» завершит быстрый вход.':'Сеанс сохраняется при обновлении вкладки. Автоблокировка через 15 минут бездействия.'}</p>
       <div id="pfOverview" hidden></div>
-      ${cloud&&!demo?syncHTML():''}
-      <div id="pfFreshness"></div>
-      <div id="pfLinkBox" class="pf-line" hidden><span id="pfLinkState"></span><button id="pfUnlink">Отключить QUIK</button></div>
+      <nav class="pf-jump" aria-label="Разделы портфеля">
+        ${demo?'':'<button class="pf-main" data-jump="pfConnect">Загрузить отчёты</button>'}
+        ${demo?'':'<button id="pfRecalc">Пересчитать</button>'}
+        <button data-jump="pfAssets">Активы</button><button data-jump="pfPlanning">План</button>
+        <button data-jump="pfPayments">Переводы</button><button data-jump="pfSchedule">Календарь</button>
+      </nav>
+      <div id="pfImportResult" role="status" hidden></div>
+      <div id="pfFixes" hidden></div>
+      <div id="pfEarly" hidden></div>
       ${demo?'':connectHTML()}
+      ${cloud&&!demo?syncHTML():''}
+      <details id="pfDates" class="card"><summary>${demo?'Даты позиций и цен':'Актуальность данных'} <span id="pfDatesLabel"></span></summary><div id="pfFreshness"></div></details>
+      <div id="pfLinkBox" class="pf-line" hidden><span id="pfLinkState"></span><button id="pfUnlink">Отключить QUIK</button></div>
       <div class="pf-board">
         <div class="pf-stack">
-          <section class="card"><div class="pf-line"><h2>Состав портфеля</h2>
+          <section id="pfAssets" class="card"><div class="pf-line"><h2>Состав портфеля</h2>
             <select class="pf-select" id="pfFilter" aria-label="Показать счёт">${options({all:'Все счета',...accounts})}</select></div>
             <div id="pfSummary"></div>
             <div class="pf-actions"><button id="pfRefresh">Обновить цены</button><button id="pfTransfer">В пенсионный расчёт</button></div>
+            <p class="hint" id="pfAutoNote"></p>
             <p class="hint" id="pfQuoteState"></p>
-            <p class="hint">Цены MOEX ISS с задержкой от 15 минут или за прошлые торги. Запрашиваются общие таблицы без данных счёта. Состав меняется только при импорте, подключении QUIK или ручной правке.</p>
+            <p class="hint">Цены MOEX ISS с задержкой от 15 минут. Даты и источники указаны в таблице.</p>
             <div id="pfPositions"></div>${manualHTML()}
             <details><summary>История сделок</summary><div id="pfTrades"></div></details>
           </section>
-          <section class="card"><h2>Пополнения и выводы</h2>
+          <section id="pfPayments" class="card"><h2>Пополнения и выводы</h2>
             <p>Запишите реальные переводы. Остатки берутся из состава портфеля отдельно. Перемещения между своими счетами исключите с обеих сторон.</p>
             <form autocomplete="off" id="pfFlowForm"><div class="pf-fields">
             <label>Счёт<select id="pfFlowAccount">${options(accounts)}</select></label>
@@ -278,33 +328,58 @@
             <button>Добавить перевод</button></form>
             <div id="pfLedger"></div>
             <div class="pf-actions"><button id="pfVerify">Все переводы сверены по сегодня</button></div>
-            <p class="hint" id="pfVerified"></p>
+            <p class="hint" id="pfVerified"></p><p class="pf-warning" id="pfOutside" hidden></p>
           </section>
         </div>
         <div class="pf-stack">
-          <section class="card"><h2>План по обоим счетам</h2><p id="pfPlanLabel"></p>
+          <section id="pfPlanning" class="card"><h2>План по обоим счетам</h2><p id="pfPlanLabel"></p>
             ${planHTML()}
             <div id="pfProgress"></div><div id="pfAdvice"></div>
             <details id="pfBalance"><summary>Как распределить следующий взнос</summary><p>Укажите собственные целевые доли. Сумма должна составлять 100%. Фонды учитываются целиком.</p>
               <form id="pfWeights" autocomplete="off"><div class="pf-fields">${Object.entries(names).map(([k,n])=>numberField('pfW'+k,n+', %',0,100)).join('')}</div>
               <button>Рассчитать и сохранить доли</button></form><p id="pfAllocation"></p></details>
           </section>
-          <section class="card"><h2>Календарь взносов</h2><div id="pfCalendar"></div>
+          <section class="card" id="pfSchedule"><h2>Календарь взносов</h2><div id="pfCalendar"></div>
           <p class="hint">На месяц приходится один плановый взнос. Факт включает все переводы за календарный месяц за вычетом выводов. День взноса совпадает с первым или с последним днём короткого месяца.</p></section>
           <section class="card"><div class="pf-line"><h2>Инфляция в России</h2><button id="pfCpiReload">Обновить ИПЦ</button></div><div id="pfInflationInfo"></div>
           <details><summary>ИПЦ по месяцам</summary><div id="pfMonths"></div></details></section>
         </div>
       </div>`;
     bind('pfLock',lock);
+    bind('pfForget',async()=>{
+      await V.forget();
+      $('pfForget').hidden=true;$('pfSessionText').textContent='Быстрый вход отключён. Сеанс сохранится только в этой вкладке.';
+    });
+    panel.querySelectorAll('[data-jump]').forEach(button=>button.onclick=()=>{
+      const dest=$(button.dataset.jump);
+      if(dest.tagName==='DETAILS')dest.open=true;
+      dest.scrollIntoView({block:'start'});
+    });
     bind('pfBackup',()=>download(V.current(),'local'));
     bind('pfFilter',()=>{filter=$('pfFilter').value;render();},'change');
     bind('pfRefresh',()=>quotes());bind('pfCpiReload',async()=>{await CPI.refresh();render();});
+    if(!demo)bind('pfRecalc',async()=>{
+      if(pending){
+        preview();$('pfConnect').open=true;$('pfPreview').scrollIntoView();
+        $('pfImportError').textContent='Файлы ещё не сохранены. Проверьте суммы и подтвердите загрузку.';
+        return;
+      }
+      const ticket=session,button=$('pfRecalc');
+      button.disabled=true;button.textContent='Обновляю…';render();
+      try{
+        await Promise.allSettled([quotes(),CPI.refresh()]);
+        if(ticket!==session)return;
+        render();
+        const v=M.valuation(state,'all',prices);
+        msg(v.complete?'План пересчитан по доступным данным. Всего на счетах '+money(v.total)+'.':
+          'Взносы пересчитаны. Для расчёта капитала проверьте остатки по счетам.',!v.complete);
+      }finally{button.disabled=false;button.textContent='Пересчитать';}
+    });
     bind('pfTransfer',()=>{
       const v=M.valuation(state,filter,prices);
       if(!v.complete||v.total<0)return;
-      const input=$('startCap'),value=formatMoneyInput(v.total);
-      copied={old:copied&&input.value===copied.value?copied.old:input.value,value};
-      input.value=value;input.dispatchEvent(new Event('input'));$('investmentTab').click();
+      autoCapital=filter==='all'&&!demo;
+      setCapital(v.total,filter);$('investmentTab').click();
     });
     panel.querySelectorAll('[data-money]').forEach(x=>x.oninput=()=>formatMoneyField(x));
     if(!demo)bindImports();
@@ -312,6 +387,26 @@
     render();quotes();
     if(cloud&&!demo)startSync();
   }
+  function setCapital(total,which){
+    const input=$('startCap'),value=formatMoneyInput(total);
+    const before=input.value;
+    copied={old:copied&&before===copied.value?copied.old:before,value};
+    $('pfCapitalSource').textContent='Из портфеля · '+(accounts[which]||'все счета')+'. Введите сумму вручную для отдельного расчёта.';
+    $('pfCapitalSource').hidden=false;
+    if(before===value)return;
+    capitalBusy=true;
+    try{input.value=value;input.dispatchEvent(new Event('input'));}finally{capitalBusy=false;}
+  }
+  function releaseCapital(){
+    if(copied&&$('startCap').value===copied.value){
+      capitalBusy=true;
+      try{$('startCap').value=copied.old;$('startCap').dispatchEvent(new Event('input'));}finally{capitalBusy=false;}
+    }
+    copied=null;$('pfCapitalSource').hidden=true;
+  }
+  $('startCap').addEventListener('input',()=>{
+    if(!capitalBusy){copied=null;autoCapital=false;$('pfCapitalSource').hidden=true;}
+  });
   function fillPlan(p){
     for(const k of Object.keys(p)){
       const input=$('pf'+k[0].toUpperCase()+k.slice(1));
@@ -328,7 +423,7 @@
       if(!M.validDate(start)||precise&&!M.validDate($('birthDate').value))throw new Error('Проверьте даты на первой вкладке.');
       const end=precise?M.shift($('birthDate').value,12*+$('ageRet').value):M.shift(start,12*(+$('ageRet').value-+$('ageNow').value));
       const net=(k,t,share=1)=>Number((100*netAnnualReturn(+$(k).value/100,{incomeTaxRate:tax?+$(t).value:0,taxableShare:share})).toFixed(4));
-      fillPlan({start,end,initial:parseMoney($('startCap').value),monthly:parseMoney($('monthly').value),goal:parseMoney($('withdraw').value),
+      fillPlan({start,end,initial:copied?state.plan.initial:parseMoney($('startCap').value),monthly:parseMoney($('monthly').value),goal:parseMoney($('withdraw').value),
         acc:net('ret','incomeTaxAcc',iis?+$('dividendShare').value/100:1),pension:net('retP','incomeTaxPension'),
         inflation:+$('inflation').value,indexed:$('indexContributions').checked});
       $('pfPullNote').textContent='Проверьте даты и сохраните план. Использованы ставки после текущего налога и сумма из режима «Забираю N ₽/мес». Вычеты, работа на пенсии и отложенный налог при закрытии ИИС отдельно не моделируются.';
@@ -393,68 +488,173 @@
     bind('pfVerify',()=>edit(d=>{d.checked=d.checked===today()?'':today();}));
   }
   const timeLabel=t=>t?esc(date(t)+(t.length>10?' '+t.slice(11,19):'')):'—';
+  function importRow(item,i,result){
+    const remove=`<button type="button" class="pf-remove" data-remove-file="${i}" aria-label="Убрать файл ${i+1}">×</button>`;
+    if(item.error)return `<article class="pf-import-row"><div class="pf-line"><strong>${esc(item.name)}</strong>${remove}</div><p class="pf-warning">${esc(item.error)}</p></article>`;
+    const {s,id}=item,info=I.amounts(s),row=result.rows.find(x=>x.entry===item);
+    const check=I.status(state,item);
+    const missing=info.missing||s.cash===null||s.partial;
+    const full=Number.isFinite(s.reportedTotal)&&s.cash!==null;
+    const difference=full&&!info.missing?Math.round((info.total-s.reportedTotal)*100)/100:info.difference;
+    const discrepancy=Math.abs(difference||0)>Math.max(.05,s.holdings.length*.01);
+    const explain=row?.reason||check.reason||check.caution;
+    const mode=row?.skipped?'Без изменений':row?.replace?'Остатки и история':'Только история';
+    return `<article class="pf-import-row">
+      <div class="pf-line"><strong>${esc(item.name)} <span class="pf-dim">${esc(s.accountHint||'Без номера договора')}</span></strong>${remove}</div>
+      <div class="pf-import-fields">
+        <label>Счёт<select data-account="${i}" ${item.locked?'disabled':''}>${M.ids.map(k=>`<option value="${k}" ${k===id?'selected':''}>${accounts[k]}</option>`).join('')}</select></label>
+        ${item.missingDate?`<label>Дата остатков<input data-asof="${i}" type="date" value="${esc(s.asOf)}" max="${today()}"></label>`:`<div><span>Дата остатков</span><strong>${date(s.asOf)}</strong></div>`}
+        <div><span>${missing?'Известная сумма':'По файлу'}</span><strong>${availableValue(s,info)}</strong></div>
+      </div>
+      <p class="pf-list">${s.holdings.length} поз. · Бумаги ${money(info.securities)} · Рубли ${money(s.cash)} · Сделок ${s.trades.length} · Переводов ${s.flows.length} (${money(info.net)})</p>
+      ${Number.isFinite(s.reportedSecuritiesValue)?`<p class="${discrepancy?'pf-warning':'hint'}">${full?'Итог Сбера с рублями '+money(s.reportedTotal):'Итог бумаг в отчёте '+money(s.reportedSecuritiesValue)}. ${difference===null?'Есть неизвестные цены.':discrepancy?'Расхождение '+money(difference)+'. Сверьте позиции.':difference?'В пределах округления.':'Суммы совпадают.'}</p>`:''}
+      ${s.updatedAt?`<p class="hint">Файл записан ${timeLabel(s.updatedAt)}${Math.abs(Date.now()-Date.parse(s.updatedAtUtc||s.updatedAt))>90000?' · проверьте связь с терминалом':''}</p>`:''}
+      ${item.pair||item.multiple?`<label class="toggle"><input ${i===1&&item.pair?'id="pfBoth"':''} type="checkbox" data-enable="${i}" ${item.enabled!==false?'checked':''}>${item.multiple?'Учитывать этот счёт QUIK':'Загрузить второй счёт из QUIK'}</label>`:''}
+      ${row?`<div class="pf-mode"><label class="toggle"><input ${i===0?'id="pfReplace"':''} data-positions="${i}" type="checkbox" ${check.replace?'checked':''} ${check.reason?'disabled':''}>${state[id].asOf?'Обновить остатки':'Загрузить остатки'}</label><span>${mode}</span></div>`:''}
+      ${explain?`<p class="pf-warning">${esc(explain)} ${row?.skipped?'Этот файл не изменит портфель.':''}</p>`:''}
+      ${item.kind==='sber'&&!s.hasFlows?'<p class="hint">В файле нет таблицы движения рублей. Пополнения не будут рассчитаны из сделок.</p>':''}
+      ${item.locked?'<p class="hint">Счёт определён по сохранённому договору.</p>':!s.accountType?'<p class="hint">Проверьте назначение счёта перед сохранением.</p>':''}
+      ${s.warnings.length||s.holdings.length?`<details><summary>Состав${s.warnings.length?' и замечания ('+s.warnings.length+')':''}</summary>
+        ${s.warnings.map(x=>'<p class="hint">'+esc(x)+'</p>').join('')}
+        ${table(['Бумага','Шт.','Сумма'],s.holdings.map(h=>`<tr><td>${esc(h.symbol)}</td><td>${h.quantity}</td><td>${money(h.price==null?null:h.price*h.quantity)}</td></tr>`),'')}</details>`:''}
+    </article>`;
+  }
+  function availableValue(s,info){return s.holdings.length||s.cash!==null?money(info.total):'—';}
   function preview(){
-    const {list,id,kind,selected,handle}=pending,s=list[selected];
-    const other=M.ids.find(k=>k!==id),second=list.length===2?list[1-selected]:null;
-    const canReplace=M.validDate(s.asOf)&&s.asOf>=state[id].asOf&&(s.holdings.length||s.cash!==null);
-    const safeDefault=canReplace&&!s.partial&&(s.holdings.length||!state[id].holdings.length);
-    const stale=s.updatedAt&&Math.abs(Date.now()-Date.parse(s.updatedAt))>90000;
-    $('pfPreview').hidden=false;
-    $('pfPreview').innerHTML=`<h3>Проверьте данные для счёта «${accounts[id]}»</h3>
-      ${list.length>1?`<label class="pf-select">Счёт в терминале<select id="pfChoice">${list.map((x,i)=>`<option value="${i}" ${selected===i?'selected':''}>${esc(x.accountHint)} · ${x.holdings.length} поз.</option>`).join('')}</select></label>`:esc(s.accountHint||'Договор не распознан, сверьте счёт вручную.')}
-      <p>${s.from?date(s.from)+' – ':''}${date(s.asOf)} · ${s.holdings.length} поз. · Рубли ${money(s.cash)} · Сделок ${s.trades.length} · Переводов ${s.flows.length}</p>
-      <p>${s.holdings.slice(0,8).map(h=>esc(h.symbol)+' × '+h.quantity).join(' · ')}</p>
-      ${s.updatedAt?`<p class="${stale?'pf-warning':''}">Запись файла ${timeLabel(s.updatedAt)}${stale?' · Проверьте подключение терминала, файл не обновлялся более 90 секунд.':''}</p>`:''}
-      ${kind==='sber'&&!s.hasFlows?'<p class="pf-warning">Нет таблицы движения рублей. Сверьте переводы вручную.</p>':''}
-      ${s.warnings.map(x=>'<p class="hint">'+esc(x)+'</p>').join('')}
-      ${second?`<label class="toggle"><input type="checkbox" id="pfBoth">Также загрузить ${esc(second.accountHint)} на счёт «${accounts[other]}»</label>
-      <p class="hint">Рубли ${money(second.cash)} · ${second.holdings.length} поз. · ${second.holdings.slice(0,8).map(h=>esc(h.symbol)+' × '+h.quantity).join(' · ')}</p>
-      ${second.warnings.map(x=>'<p class="hint">'+esc(x)+'</p>').join('')}`:''}
-      <label class="toggle"><input type="checkbox" id="pfReplace" ${!canReplace?'disabled':safeDefault?'checked':''}>Заменить позиции и остаток рублей на выбранном счёте${handle?' и включить автообновление':''}</label>
-      <p class="hint">Без замены добавится только история. Старый снимок не заменит более новый. Повторные сделки и совпадающие переводы объединяются.</p>
-      <div class="pf-actions"><button class="pf-main" id="pfApply">Применить к счёту «${accounts[id]}»</button><button id="pfCancel">Отмена</button></div>`;
-    if($('pfChoice'))bind('pfChoice',()=>{pending.selected=+$('pfChoice').value;preview();},'change');
+    if(!pending)return;
+    const items=pending.items,result=I.review(state,items);
+    const {problems,after,before,rows}=result;
+    const root=$('pfPreview');
+    root.hidden=false;
+    const needConfirm=rows.some(row=>row.replace&&row.caution);
+    const skipped=rows.filter(row=>row.skipped).length;
+    const linked=rows.some(row=>row.replace&&row.entry.handle);
+    root.innerHTML=`<h3>Сверка перед сохранением</h3>
+      <div id="pfImportRows">${items.map((item,i)=>importRow(item,i,result)).join('')}</div>
+      ${problems.length?`<div role="alert" class="pf-warning">${problems.map(esc).join(' ')}</div>`:`<div class="pf-import-totals">
+        <div><span>Было по снимкам</span><strong>${before.active?money(before.total):'—'}</strong></div>
+        <div><span>${after.complete?'После импорта':'Неполная оценка'}</span><strong>${after.active?money(after.total):'—'}</strong></div>
+        <div><span>Новые операции</span><b>Сделок ${result.newTrades} · переводов ${result.newFlows}</b></div></div>
+        <p class="hint">Итоги по ценам файлов. После сохранения загрузятся котировки Мосбиржи. ${skipped?'Без изменений останутся файлы с пометкой «Без изменений».':''}</p>`}
+      <div class="pf-actions"><button class="pf-main" id="pfApply" ${problems.length||reading?'disabled':''}>${linked?'Подключить и пересчитать':result.changed.length?'Сохранить и пересчитать':'Проверить без дубликатов'}</button>
+      <button id="pfCancel">Отмена</button></div><div class="pf-warning" role="alert" id="pfImportError"></div>`;
+    root.onchange=e=>{
+      const {account,positions,asof,enable}=e.target.dataset;
+      if(account!==undefined){
+        const item=items[+account],old=item.id;
+        const swapped=items.find(x=>x.s&&x!==item&&x.id===e.target.value&&!x.locked&&x.kind===item.kind&&x.s.accountId!==item.s.accountId);
+        if(swapped){swapped.fixed=old;swapped.positions=undefined;}
+        item.fixed=e.target.value;item.positions=undefined;
+      }else if(positions!==undefined)items[+positions].positions=e.target.checked;
+      else if(asof!==undefined){
+        if(!e.target.validity.valid)return;
+        items[+asof].s.asOf=e.target.value;
+      }else if(enable!==undefined)items[+enable].enabled=e.target.checked;
+      else return;
+      preview();
+    };
+    root.querySelectorAll('[data-remove-file]').forEach(b=>b.onclick=()=>{
+      items.splice(+b.dataset.removeFile,1);if(items.length)preview();else clearPreview();
+    });
     bind('pfCancel',clearPreview);
+    const original=state;
     bind('pfApply',async()=>{
-      const positions=$('pfReplace').checked,both=$('pfBoth')?.checked;
-      if(positions&&both&&!second.holdings.length&&state[other].holdings.length&&!confirm('Заменить текущие позиции второго счёта пустым списком?'))return;
-      if(await edit(d=>{
-        M.ingest(d,id,kind,s,positions);
-        if(both)M.ingest(d,other,kind,second,positions);
-      })){
-        if(positions&&(link?.map[id]||both||handle))unlink();
-        if(handle&&positions){
-          link={map:{[id]:s.accountId},handle,updatedAt:s.updatedAt};
-          if(both)link.map[other]=second.accountId;
+      if(original!==state){preview();$('pfImportError').textContent='За время сверки данные изменились. Проверьте обновлённый итог.';return;}
+      if(needConfirm&&!confirm('Часть позиций может быть пропущена. Заменить предыдущий состав выбранными снимками?'))return;
+      if(problems.length||reading)return;
+      const button=$('pfApply');button.disabled=true;
+      try{
+        const changed=result.changed.length;
+        if(changed&&!await edit(d=>Object.assign(d,result.data)))return;
+        if(Object.keys(result.snapshots).some(id=>link?.map[id]))unlink();
+        const active=rows.filter(r=>r.replace&&r.entry.handle);
+        if(active.length){
+          const {s,handle}=active[0].entry;
+          link={map:Object.fromEntries(active.map(({entry})=>[entry.id,entry.s.accountId])),handle,updatedAt:s.updatedAt};
           $('pfLinkBox').hidden=false;linkStatus();
         }
-        clearPreview();filter='all';$('pfFilter').value=filter;render();quotes();
-        msg((positions?'Остатки и история обновлены. ':'Обновлена только история. ')+'Сверьте суммы переводов и дату позиций.');
-      }
+        receipt={changed,newFlows:result.newFlows,newTrades:result.newTrades,previous:before.active?before.total:null,
+          total:after.active?after.total:null,partial:!after.complete,updated:Object.keys(result.snapshots),skipped};
+        clearPreview();filter='all';$('pfFilter').value=filter;$('pfConnect').open=false;
+        render();quotes();$('pfImportResult').scrollIntoView({block:'nearest'});
+      }catch(error){if($('pfImportError'))$('pfImportError').textContent=error.message;throw error;}
+      finally{button.disabled=false;}
     });
   }
-  function clearPreview(){
-    pending=null;$('pfPreview').hidden=true;$('pfPreview').replaceChildren();$('pfFile').value=$('pfReport').value='';
+  function renderReceipt(){
+    const out=$('pfImportResult');
+    if(!out)return;
+    if(!receipt){out.hidden=true;return;}
+    const r=receipt;
+    out.hidden=false;out.dataset.newFlows=r.newFlows;out.dataset.newTrades=r.newTrades;out.dataset.changedAccounts=r.changed;
+    const valuation=M.valuation(state,'all',prices);
+    const perAccount=M.ids.map(id=>[id,M.valuation(state,id,prices)]).filter(([,v])=>v.active);
+    const heading=!r.changed?'Данные уже учтены':r.updated.length?'Портфель пересчитан':'Добавлена история. Остатки прежние';
+    out.innerHTML=`<div class="pf-line"><h3>${heading}</h3><button id="pfCloseResult" aria-label="Скрыть итог импорта">×</button></div>
+      <p>${r.updated.length?'По ценам файлов '+(r.previous===null?'':money(r.previous)+' → ')+money(r.total)+'. ':''}Новых сделок ${r.newTrades} · новых переводов ${r.newFlows}.</p>
+      ${perAccount.length?`<p>${perAccount.map(([id,v])=>accounts[id]+' '+money(v.total)).join(' + ')} = <strong>${money(valuation.total)}</strong>${valuation.complete?'':' · неполная оценка'}.</p>`:''}
+      ${r.skipped?`<p class="hint">Без изменений осталось файлов ${r.skipped}. В них нет новых остатков или операций.</p>`:''}`;
+    $('pfCloseResult').onclick=()=>{receipt=null;out.hidden=true;};
   }
-  async function loadFile(kind,file,handle){
-    if(!file)return;
-    const ticket=session,id=$('pfTarget').value;
-    clearPreview();
-    if(file.size>20*1024*1024)throw new Error('Файл больше 20 МБ. Выберите более короткий период.');
-    const list=kind==='quik'?M.quik(await file.text()):[SberReport.parse(await file.arrayBuffer())];
-    if(ticket!==session||id!==$('pfTarget').value)return;
-    pending={list,id,handle,kind,selected:Math.max(0,list.findIndex(a=>a.accountId===state[id][kind+'Id']))};preview();
+  function clearPreview(){
+    pending=null;
+    const root=$('pfPreview');
+    if(root){root.hidden=true;root.onchange=null;root.replaceChildren();$('pfFile').value=$('pfReport').value='';}
+  }
+  async function loadFiles(files,handle){
+    if(!files.length)return;
+    const ticket=session,preferred=$('pfTarget').value;
+    if((pending?.items.length||0)+files.length>24)throw new Error('Для одного расчёта выберите до 24 файлов.');
+    const draft=pending??={items:[]};
+    receipt=null;renderReceipt();
+    reading++;$('pfPreview').hidden=false;
+    if($('pfApply'))$('pfApply').disabled=true;
+    if(!draft.items.length)$('pfPreview').textContent='Читаю отчёты на этом устройстве…';
+    try{
+      for(const file of files){
+        if(ticket!==session||draft!==pending)return;
+        const name=file.name;
+        try{
+          if(file.size>20*1024*1024)throw new Error('Файл больше 20 МБ. Выберите более короткий период.');
+          if(!/\.(html?|json)$/i.test(name))throw new Error('Поддерживаются HTML-отчёты и JSON из QUIK. Распакуйте архив перед загрузкой.');
+          const kind=/\.json$/i.test(name)?'quik':'sber';
+          const list=kind==='quik'?M.quik(await file.text()):[SberReport.parse(await file.arrayBuffer())];
+          if(handle)draft.items=draft.items.filter(x=>!x.handle);
+          for(const [i,s] of list.entries()){
+            draft.items.push({kind,s,name,handle,preferred,missingDate:!s.asOf,pair:list.length===2&&i===1,
+              multiple:list.length>2,enabled:i<2});
+          }
+        }catch(e){draft.items.push({name,error:e.name==='SyntaxError'?'Проверьте формат JSON из QUIK.':e.message});}
+      }
+    }finally{
+      if(ticket===session){
+        reading--;if(!reading&&draft===pending)preview();
+      }
+    }
   }
   function unlink(){link=null;$('pfLinkBox').hidden=true;$('pfLinkState').textContent='';}
   function bindImports(){
-    bind('pfTarget',clearPreview,'change');
-    bind('pfReport',e=>loadFile('sber',e.target.files[0]),'change');
-    bind('pfFile',e=>loadFile('quik',e.target.files[0]),'change');
+    bind('pfSwap',async()=>{
+      if(link)throw new Error('Сначала отключите обновление QUIK.');
+      if(!confirm('Перенести остатки, историю и привязки ИИС на брокерский счёт и наоборот? Сумма по двум счетам сохранится.'))return;
+      if(await edit(d=>{[d.iis,d.broker]=[d.broker,d.iis];})){
+        if(pending&&!reading)preview();
+        msg('Счета поменялись местами. Проверьте назначение отчётов.');
+      }
+    });
+    bind('pfTarget',()=>{if(pending){for(const x of pending.items)x.preferred=$('pfTarget').value;preview();}},'change');
+    for(const id of ['pfReport','pfFile'])bind(id,e=>{
+      const files=Array.from(e.target.files);e.target.value='';return loadFiles(files);
+    },'change');
+    const drop=$('pfDrop');
+    drop.ondragover=e=>{e.preventDefault();drop.classList.add('pf-drag');};
+    drop.ondragleave=()=>drop.classList.remove('pf-drag');
+    bind('pfDrop',e=>{e.preventDefault();drop.classList.remove('pf-drag');return loadFiles(Array.from(e.dataTransfer.files));},'drop');
     bind('pfUnlink',unlink);
     bind('pfLink',async()=>{
       const ticket=session;
       const [handle]=await window.showOpenFilePicker({multiple:false,types:[{description:'Файл QUIK',accept:{'application/json':['.json']}}]});
-      const file=await handle.getFile();if(ticket===session)await loadFile('quik',file,handle);
+      const file=await handle.getFile();if(ticket===session)await loadFiles([file],handle);
     });
   }
   function linkStatus(problem){
@@ -464,7 +664,7 @@
     $('pfLinkState').classList.toggle('pf-warning',!!problem||stale);
   }
   async function poll(){
-    if(!link||link.polling||busy||sync?.blocked||panel.hidden||document.hidden)return;
+    if(!link||link.polling||pending||busy||sync?.blocked||panel.hidden||document.hidden)return;
     const ref=link;ref.polling=true;
     try{
       const file=await ref.handle.getFile();
@@ -512,6 +712,8 @@
     if(!state)return;
     const expanded=$('pfFreshness').querySelector('details')?.open;
     PortfolioFreshness.render($('pfFreshness'),{data:state,filter,valuation:M.valuation(state,filter,prices),checkedAt:quoteSuccess,loading:quoteLoading,demo,now:Date.now()});
+    const dates=M.ids.filter(k=>state[k].asOf&&(filter==='all'||filter===k)).map(k=>accounts[k]+' '+date(state[k].asOf));
+    $('pfDatesLabel').textContent=dates.concat(quoteLoading?'Обновляю цены…':quoteSuccess?'Проверка цен '+new Date(quoteSuccess).toLocaleTimeString('ru-RU'):'Цены из снимка').join(' · ');
     const detail=$('pfFreshness').querySelector('details');
     if(expanded&&detail)detail.open=true;
   }
@@ -553,14 +755,41 @@
     const pendingCheck=!r.reviewed&&!!r.overdue;
     const diff=v.total-r.planValue;
     const overview=$('pfOverview');
-    overview.hidden=!v.active;
-    overview.innerHTML=`<div><span>${v.complete?'Всего на счетах':'Частичная оценка'}</span><strong>${money(v.total)}</strong></div>
+    const early=flows.filter(f=>!f.excluded&&f.date<=todayISO&&f.date.slice(0,7)<p.start.slice(0,7));
+    const first=early.findLast(f=>f.amount>0);
+    const notice=$('pfEarly');
+    notice.hidden=!first;
+    if(first){
+      const start=M.shift(p.start,M.month(first.date)-M.month(p.start));
+      const net=early.reduce((n,f)=>n+f.amount,0);
+      notice.innerHTML=`<div><strong>До начала плана · ${money(net)}</strong>
+        <p>Первое пополнение ${date(first.date)}. План считает взносы с ${monthLabel(p.start)}. Деньги уже учтены в остатках и не прибавляются к ним повторно.</p></div>
+        <button id="pfSuggestStart">Начать план с ${date(start)}</button>`;
+      $('pfSuggestStart').onclick=()=>{
+        $('pfSettings').open=true;$('pfStart').value=start;
+        $('pfPullNote').textContent='Предложен месяц первого пополнения. День взноса и дата пенсии сохранены. Проверьте начальный капитал и ежемесячный взнос. Для применения нажмите «Сохранить план».';
+        $('pfSettings').scrollIntoView({block:'start'});$('pfStart').focus({preventScroll:true});
+      };
+    }else notice.replaceChildren();
+    if(autoCapital&&(!panel.hidden||copied)){
+      if(v.complete&&v.total>=0&&!$('precise').checked)setCapital(v.total,'all');
+      else releaseCapital();
+    }
+    $('pfAutoNote').textContent=autoCapital&&copied?'Общая сумма уже в стартовом капитале на вкладке «Инвестиции и пенсия».':!v.complete?'Для переноса суммы нужна полная оценка.':'План пересчитан. На первой вкладке сохранён отдельный сценарий.';
+    const months=new Set(r.schedule.map(s=>s.due.slice(0,7)));
+    const outside=flows.filter(f=>!f.excluded&&f.date<=todayISO&&(f.date>=p.end||!months.has(f.date.slice(0,7))));
+    $('pfOutside').hidden=!outside.length;
+    $('pfOutside').textContent=outside.length?'Вне периода плана остались переводы с '+date(outside.at(-1).date)+' на общую сумму '+money(outside.reduce((n,f)=>n+f.amount,0))+'. Проверьте даты в настройках плана.':'';
+    overview.hidden=!v.active&&!flows.length;
+    overview.innerHTML=`<div><span>${v.complete?'Всего на счетах':'Частичная оценка'}</span><strong>${v.active?money(v.total):'Нет остатков'}</strong></div>
+      ${M.ids.filter(id=>state[id].asOf).map(id=>`<div><span>${accounts[id]}</span><b>${money(M.valuation(state,id,prices).total)}</b></div>`).join('')}
+      <div><span>Взносы по плану</span><b>${money(r.paid)} из ${money(r.planned)}</b></div>
       <div><span>${next?'Взнос к '+date(next.due):'По графику'}</span><b>${next?money(next.remaining):'Нет платежей'}</b></div>`;
     const bar=Math.min(100,Math.max(0,100*r.paid/(r.planned||1)));
     $('pfProgress').innerHTML=`<div class="pf-line"><h3>Взносы к ${date(todayISO)}</h3><span>${money(r.paid)} из ${money(r.planned)}</span></div>
       ${r.planned?`<div class="pf-bar"><i class="pf-stock" style="width:${bar}%"></i></div>`:''}
       <div class="pf-metrics">
-      ${metric(pendingCheck?'Разница до сверки':r.gap>0?'Не хватает по графику':r.gap<0?'Сверх графика':'Взносы по графику',pendingCheck?'Сверить':money(Math.abs(r.gap)),pendingCheck?'Подтвердите историю переводов':r.gap>0?'По наступившим датам':'С учётом выводов',pendingCheck||r.gap>0?'pf-warning':'ok')}
+      ${metric(pendingCheck?'Разница до сверки':r.gap>0?'Не хватает по графику':r.gap<0?'Сверх графика':'Взносы по графику',pendingCheck?(r.gap<0?'+':'')+money(-r.gap):money(Math.abs(r.gap)),pendingCheck?'Предварительно по загруженным переводам':r.gap>0?'По наступившим датам':'С учётом выводов',pendingCheck||r.gap>0?'pf-warning':'ok')}
       ${metric('Ближайший взнос',next?money(next.remaining):'—',next?date(next.due):'Нет предстоящих платежей')}
       ${metric('Плановый капитал',money(r.planValue),'При ставке '+percent(p.acc)+' годовых')}
       ${metric('Отклонение капитала',!v.complete?'—':(diff>0?'+':'')+money(diff),'По загруженным остаткам',v.complete?(diff>=0?'ok':'pf-warning'):'')}
@@ -616,14 +845,50 @@
       <p class="hint">ИПЦ по всей России. Каждый прошедший месяц берётся целиком со своего первого числа. Текущий месяц ещё не завершён. <a href="${esc(CPI.source)}" target="_blank" rel="noreferrer">Таблица Росстата</a></p>`;
     $('pfMonths').innerHTML=table(['Месяц','Изменение за месяц','Основа'],[...missing,...keys].map(k=>`<tr><td>${monthLabel(k)}</td><td>${percent(100*((CPI.months[k]||Math.pow(1+p.inflation/100,1/12))-1))}</td><td>${CPI.months[k]?'Росстат':'Оценка'}</td></tr>`),'');
   }
+  function renderIssues(){
+    const box=$('pfFixes'),issues=I.issues(state,prices);
+    box.hidden=!issues.length;
+    if(!issues.length){box.replaceChildren();return;}
+    box.innerHTML=`<h3>Что нужно для полного расчёта</h3>${issues.map(({id,reason,kind},i)=>`<div class="pf-line"><span><strong>${accounts[id]}.</strong> ${esc(reason)}</span><button data-issue="${i}">${kind==='cash'?'Ввести рубли':kind==='price'?'Указать цену':kind==='partial'?'Подтвердить состав':'Загрузить отчёт'}</button></div>`).join('')}`;
+    box.querySelectorAll('[data-issue]').forEach(b=>b.onclick=async()=>{
+      const {id,kind,holding}=issues[+b.dataset.issue];
+      if(!kind){
+        if($('pfConnect')){$('pfTarget').value=id;$('pfConnect').open=true;$('pfConnect').scrollIntoView();}
+        return;
+      }
+      if(kind==='partial'){
+        if(!confirm('Сверили все позиции и остатки по счёту «'+accounts[id]+'» с приложением Сбера? После подтверждения расчёт будет учитывать только указанные активы.'))return;
+        try{await edit(d=>{d[id].partial=false;});}catch(e){msg(e.message,true);}
+        return;
+      }
+      $('pfManual').open=true;$('pfAccount').value=id;
+      $('pfKind').value=holding?.type||'cash';$('pfKind').onchange();
+      $('pfQty').value=holding?.quantity||'';$('pfSymbol').value=holding?.symbol||'';
+      $('pfDate').value=today();$('pfPrice').value='';$('pfPrice').focus();
+    });
+  }
   function render(){
     if(!state)return;
-    renderHoldings();renderPlan();renderFreshness();
+    renderHoldings();renderPlan();renderFreshness();renderReceipt();renderIssues();
   }
-  ['pointerdown','keydown','input','wheel','pointermove'].forEach(event=>document.addEventListener(event,()=>{if(!panel.hidden)lastActive=Date.now();},{passive:true}));
+  function activity(){
+    if(!state||panel.hidden)return;
+    if(Date.now()-lastActive>=900000)return expire();
+    lastActive=Date.now();
+    if(!demo)V.touch().catch(()=>{});
+  }
+  function expire(){
+    closeSession(false);login();
+    if(V.trusted()){
+      const resume=document.createElement('button');
+      resume.type='button';resume.className='pf-main';resume.textContent='Продолжить на этом устройстве';
+      resume.onclick=restoreSession;$('pfLoginTitle').after(resume);
+    }
+  }
+  ['pointerdown','keydown','input','wheel','pointermove'].forEach(event=>document.addEventListener(event,activity,{passive:true}));
   function tick(){
     if(!state)return;
-    if(Date.now()-lastActive>=900000)return lock();
+    if(Date.now()-lastActive>=900000)return expire();
     if(panel.hidden||document.hidden)return;
     if(day!==today()){
       day=today();
@@ -636,8 +901,10 @@
   }
   setInterval(tick,15000);
   document.addEventListener('visibilitychange',tick);
-  window.addEventListener('calculator-tab',tick);
+  window.addEventListener('calculator-tab',()=>{tick();if(state&&!panel.hidden)render();});
+  $('precise').addEventListener('input',()=>{if(autoCapital&&copied&&$('precise').checked)releaseCapital();});
   window.addEventListener('cpi-ready',render);
-  window.addEventListener('pagehide',lock);
-  lock();
+  window.addEventListener('pagehide',()=>closeSession(false));
+  window.addEventListener('pageshow',e=>{if(e.persisted)restoreSession();});
+  restoreSession();
 })();
