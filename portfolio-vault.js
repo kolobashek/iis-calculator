@@ -82,9 +82,7 @@
     if(text.length>maxBytes)throw new Error('Объём портфеля превышает лимит локального хранилища.');
     return text;
   }
-  async function decrypt(password,text){
-    const {salt,iv,cipher}=parse(text);
-    const key=await derive(password,salt);
+  async function openBox({salt,iv,cipher},key){
     try{
       const bytes=await crypto.subtle.decrypt(algorithm(iv),key,cipher);
       const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
@@ -92,15 +90,26 @@
       return {key,salt,data};
     }catch{throw new Error('Неверный пароль или данные портфеля повреждены.');}
   }
+  async function decrypt(password,text){
+    const box=parse(text);
+    return openBox(box,await derive(password,box.salt));
+  }
+  async function validated(result,validate){
+    if(typeof validate!=='function'||await validate(result.data)===false)throw new Error(invalid);
+    return result;
+  }
+  async function seal(password,data,bytes){
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    const key=await derive(password,salt);
+    const text=await encrypt(key,salt,bytes);
+    return {key,salt,text,data};
+  }
   async function initialize(password,load){
     const ticket=generation;
     return exclusive(async()=>{
       if(read()!==null)throw new Error('В этом браузере уже есть портфель. Данные не перезаписаны.');
       if(typeof password!=='string'||password.length<8||!password.trim())throw new Error('Придумайте пароль длиной от 8 символов.');
-      const {data,bytes}=await load();
-      const salt=crypto.getRandomValues(new Uint8Array(16));
-      const key=await derive(password,salt);
-      const text=await encrypt(key,salt,bytes);
+      const {key,salt,text,data}=await load();
       write(ticket,null,text);
       session={key,salt,text};
       return data;
@@ -108,7 +117,7 @@
   }
   async function create(password,data){
     const bytes=serialize(data);
-    return initialize(password,()=>({data,bytes}));
+    return initialize(password,()=>seal(password,data,bytes));
   }
   async function unlock(password){
     const ticket=generation;
@@ -140,10 +149,62 @@
   }
   async function restore(password,text,validate){
     return initialize(password,async()=>{
-      const {data}=await decrypt(password,text);
-      if(typeof validate!=='function'||await validate(data)===false)throw new Error(invalid);
-      return {data,bytes:serialize(data)};
+      const {data}=await validated(await decrypt(password,text),validate);
+      return seal(password,data,serialize(data));
     });
   }
-  globalThis.PortfolioVault=Object.freeze({exists,create,unlock,save,lock,backup,restore});
+  function current(){
+    if(!session)throw new Error(locked);
+    check(generation,session.text);
+    return session.text;
+  }
+  async function verify(password,text,validate){
+    const ticket=generation;
+    const {data}=await validated(await decrypt(password,text),validate);
+    if(ticket!==generation)throw new Error(locked);
+    return data;
+  }
+  // Cloud snapshots must stay byte-for-byte identical for revision comparisons.
+  async function adopt(password,text,validate){
+    return initialize(password,async()=>({
+      ...await validated(await decrypt(password,text),validate),text
+    }));
+  }
+  async function install(text,validate,open){
+    // Capture the exact revision *before* queuing behind any pending local edit.
+    const opened=session,ticket=generation,expected=current();
+    return exclusive(async()=>{
+      if(session!==opened)throw new Error(locked);
+      check(ticket,expected);
+      const {key,salt,data}=await validated(await open(opened),validate);
+      write(ticket,expected,text);
+      session={key,salt,text};
+      return data;
+    });
+  }
+  function openWithSession(opened,text){
+    const box=parse(text);
+    if(!box.salt.every((b,i)=>b===opened.salt[i])){
+      const error=new Error('У облачной копии другой ключ. Введите пароль от этой копии.');
+      error.code='SALT_MISMATCH';
+      throw error;
+    }
+    return openBox(box,opened.key);
+  }
+  async function preview(text,validate){
+    const opened=session,ticket=generation,expected=current();
+    const {data}=await validated(await openWithSession(opened,text),validate);
+    if(session!==opened)throw new Error(locked);
+    check(ticket,expected);
+    return data;
+  }
+  async function replace(text,validate){
+    return install(text,validate,opened=>openWithSession(opened,text));
+  }
+  async function switchTo(password,text,validate){
+    return install(text,validate,()=>decrypt(password,text));
+  }
+  globalThis.PortfolioVault=Object.freeze({
+    exists,create,unlock,save,lock,backup,restore,current,verify,adopt,preview,replace,switchTo
+  });
 })();

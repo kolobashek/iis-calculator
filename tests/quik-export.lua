@@ -26,6 +26,12 @@ local tables = {
     trades={}
 }
 local day = {year=2026,month=12,day=1}
+local originalDate = os.date
+os.date=function(format,...)
+    if format=="%Y-%m-%dT%H:%M:%S" then return "2026-12-01T19:00:00" end
+    if format=="!%Y-%m-%dT%H:%M:%SZ" then return "2026-12-01T12:00:00Z" end
+    return originalDate(format,...)
+end
 for i,flags in ipairs({0,4,16,0,4}) do
     tables.trades[i] = {trade_num=1234567890123456+i,client_code=clientA,flags=flags,datetime=day,
         class_code="TQBR",sec_code="SHARE",qty=2,kind=i==4 and 11 or 1,value=500,
@@ -59,6 +65,8 @@ cycle()
 assert(writes==1 and notifications==0)
 local function has(s) assert(bytes:find(s,1,true),s) end
 has('"asOf":"2026-12-01"')
+has('"updatedAt":"2026-12-01T19:00:00"')
+has('"updatedAtUtc":"2026-12-01T12:00:00Z"')
 has('"accountHint":"S***56"')
 has('"accountHint":"4***56"')
 assert(not bytes:find(clientA,1,true) and not bytes:find(clientB,1,true))
