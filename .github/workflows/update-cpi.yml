@@ -1,0 +1,46 @@
+name: Update official CPI
+
+on:
+  schedule:
+    # Rosstat publishes monthly; check on Tuesday, Thursday and Saturday (UTC).
+    - cron: '17 6 * * 2,4,6'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-cpi-main
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate ingestion rules
+        run: python -B -m unittest discover -s tests -p test_cpi.py
+      - name: Fetch and validate official Rosstat monthly CPI
+        run: python tools/update-cpi.py
+      - name: Commit only changed CPI data
+        shell: bash
+        run: |
+          if git diff --quiet -- data/cpi.json; then
+            echo 'Official CPI has not changed.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- data/cpi.json
+          git commit -m 'Update official monthly CPI'
+          git push origin HEAD:main
+          # GITHUB_TOKEN commits do not trigger another workflow/Pages build.
+          # The application reads raw/main data at runtime, with a bundled fallback.
