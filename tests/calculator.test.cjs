@@ -10,6 +10,7 @@ vm.runInContext(script.slice(0,script.indexOf('function render()')),ctx);
 const {priceFactor,monthlyRate,accumulate,simPension,solveAnnuity,solvePerpetual}=ctx;
 const {buildChartMetrics}=ctx;
 const {netAnnualReturn,closeIis}=ctx;
+const {makeInflationPath}=ctx;
 const close=(actual,expected,tolerance=1e-5)=>assert.ok(Math.abs(actual-expected)<=tolerance,`${actual} != ${expected}`);
 
 test('10% annual inflation compounds by date, not by subtraction',()=>{
@@ -247,4 +248,93 @@ test('tax series and net components stay consistent through pension depletion',(
     assert.ok(Number.isFinite(s.taxSeries[i]));
     if(i>s.zeroAt)close(s.taxSeries[i],s.taxSeries[s.zeroAt]);
   }
+});
+
+// Small, explicit published monthly CPI values; remaining months follow the scenario.
+function cpiFixture(values){
+  return {months:values,latest:Object.keys(values).sort().at(-1)||'',source:'https://example.test/official-cpi',factor(start,n,annual){
+    const [year,month]=start.split('-').map(Number);let factor=1;
+    for(let i=0;i<n;i++){
+      const d=new Date(Date.UTC(year,month-1+i,1));
+      const key=d.toISOString().slice(0,7);
+      factor*=values[key]??(1+annual)**(1/12);
+    }
+    return factor;
+  }};
+}
+
+test('historical CPI joins published months to forecast without resetting the base date',()=>{
+  const cpi=cpiFixture({'2025-01':1.02,'2025-02':.99,'2025-03':1.01});
+  const path=makeInflationPath('2025-01-15',.12,true,cpi);
+  close(priceFactor(.12,0,path),1);
+  close(priceFactor(.12,3,path),1.02*.99*1.01);
+  close(priceFactor(.12,15,path),1.02*.99*1.01*1.12);
+  assert.equal(path.priceForecastFromMonth,3);assert.equal(path.facts.length,3);
+  const zeroForecast=makeInflationPath('2025-01-15',0,true,cpi);
+  close(priceFactor(0,15,zeroForecast),1.02*.99*1.01);
+});
+
+test('missing CPI or explicit opt-out preserves forecast and works without window',()=>{
+  const unavailable=makeInflationPath('2025-01-15',.1);
+  assert.equal(unavailable.active,false);close(priceFactor(.1,24,unavailable),1.21);
+  const off=makeInflationPath('2025-01-15',.1,false,cpiFixture({'2025-01':1.5}));
+  assert.equal(off.active,false);assert.equal(off.facts.length,0);close(priceFactor(.1,24,off),1.21);
+});
+
+test('annual contribution indexing uses accumulated monthly facts, including deflation',()=>{
+  const prices={};for(let m=1;m<=12;m++)prices['2025-'+String(m).padStart(2,'0')]=.99;
+  const path=makeInflationPath('2025-01-15',.1,true,cpiFixture(prices));
+  const options={inflation:.1,indexContributions:true,...path};
+  const acc=accumulate(13,0,1000,0,0,false,0,options);
+  close(acc.contrib,12000+1000*.99**12);
+  const pension=simPension(acc.bal,0,0,1000,0,12,12,1,0,{...options,elapsedMonths:13});
+  close(pension.end,acc.bal+11*1000*.99**12+1000*.99**12*1.1);
+});
+
+test('historical CPI deflates each tax at its payment date including IIS closure',()=>{
+  const path=makeInflationPath('2025-01-01',.06,true,cpiFixture({'2025-01':1.5,'2025-02':.8}));
+  const a=accumulate(2,0,0,1.01**12-1,0,false,100000,{inflation:.06,incomeTaxRate:.13,...path});
+  const firstTax=130,secondTax=100870*.01*.13;
+  close(a.realTaxes,firstTax/1.5+secondTax/(1.5*.8));
+  const iis=accumulate(2,0,0,1.01**12-1,0,false,100000,{iis3:true,taxableShare:0,inflation:.06,...path});
+  closeIis(iis,.13,.06,0,path);
+  close(iis.realTaxes,2010*.13/(1.5*.8));
+});
+
+test('finite pension with varying historical CPI agrees with a separate sum of indexed withdrawals',()=>{
+  const path=makeInflationPath('2025-01-01',.12,true,cpiFixture({'2025-01':1.1,'2025-02':.9}));
+  const options={inflation:.12,...path};
+  const withdrawal=solveAnnuity(3000,0,0,0,0,3,0,0,options);
+  const expected=3000/(1.1+.99+.99*1.12**(1/12));
+  close(withdrawal,expected);
+  close(simPension(3000,withdrawal,0,0,0,0,3,0,0,options).end,0,.001);
+});
+
+test('perpetual payout waits through all historical months before applying constant forecast',()=>{
+  const prices={};for(let i=0;i<24;i++)prices[new Date(Date.UTC(2024,i,1)).toISOString().slice(0,7)]=1.01;
+  const annual=.08,inflation=.03,capital=100000;
+  const path=makeInflationPath('2024-01-01',inflation,true,cpiFixture(prices));
+  const options={inflation,...path};
+  const growth=(1+annual)**(1/12),realMonthly=growth/(1+inflation)**(1/12)-1;
+  let withdrawalValue=0;
+  for(let m=1;m<=24;m++)withdrawalValue+=1.01**m*growth**(24-m);
+  const expected=capital*growth**24*realMonthly/(1.01**24+realMonthly*withdrawalValue);
+  const withdrawal=solvePerpetual(capital,annual,0,0,0,600,0,0,options);
+  close(withdrawal,expected);
+  const s=simPension(capital,withdrawal,annual,0,0,0,600,0,0,options);
+  assert.equal(s.zeroAt,-1);
+  close(s.series[36]/priceFactor(inflation,36,path),s.series[600]/priceFactor(inflation,600,path),.01);
+});
+
+test('chart preserves negative CPI and increased purchasing power under deflation',()=>{
+  const path=makeInflationPath('2025-01-01',0,true,cpiFixture({'2025-01':.98}));
+  const metrics=buildChartMetrics([100,100],{own:[100,100],refunds:[0,0],interest:[0,0]},0,true,path);
+  close(metrics.inflationPct[1],-2);close(metrics.real[1],100/.98);
+  assert.ok(metrics.inflationGap[1]<0);
+  close(metrics.real[1]+metrics.inflationGap[1],metrics.nominal[1]);
+});
+
+test('entire investment script remains syntactically valid with async CPI refresh',()=>{
+  assert.doesNotThrow(()=>new vm.Script(script));
+  assert.match(script,/window\.addEventListener\('cpi-ready',render\)/);
 });

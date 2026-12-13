@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Калькуляторы: инвестиции и бизнес</title>
+<title>Инвестиции, бизнес и мой портфель</title>
 <link rel="stylesheet" href="business.css">
+<link rel="stylesheet" href="portfolio.css">
 <style>
   :root{
     --bg:#0e1a2b; --card:#152a45; --card2:#1b3557; --accent:#2dd4bf; --accent2:#60a5fa;
@@ -82,6 +83,7 @@
 <nav class="calculator-tabs" role="tablist" aria-label="Выбор калькулятора">
   <button type="button" id="investmentTab" role="tab" aria-selected="true" aria-controls="investmentPanel">Инвестиции и пенсия</button>
   <button type="button" id="businessTab" role="tab" aria-selected="false" aria-controls="businessPanel" tabindex="-1">Бизнес</button>
+  <button type="button" id="portfolioTab" role="tab" aria-selected="false" aria-controls="portfolioPanel" tabindex="-1">Мой портфель</button>
 </nav>
 <section id="investmentPanel" role="tabpanel" aria-labelledby="investmentTab">
 <h1>Калькулятор ИИС: накопление и пенсия</h1>
@@ -174,11 +176,13 @@
     <div class="card" style="margin-top:20px;">
       <h2>Инфляция</h2>
       <div class="field">
-        <label for="inflation">Рост цен, % годовых <b id="inflationV"></b></label>
+        <label for="inflation">Прогноз роста цен, % годовых <b id="inflationV"></b></label>
         <input type="range" id="inflation" min="0" max="25" value="6" step="0.5" aria-describedby="inflationHint">
       </div>
-      <label class="toggle"><input type="checkbox" id="indexContributions"> Повышать взносы раз в год на инфляцию</label>
-      <div class="hint" id="inflationHint">6% — пример сценария, не прогноз. При 0% расчёт идёт без инфляции. Без индексации взнос в рублях остаётся прежним.</div>
+      <label class="toggle"><input type="checkbox" id="useHistoricalInflation" checked> Использовать опубликованный ИПЦ за прошедшие месяцы</label>
+      <div class="hint" id="historicalInflationStatus" aria-live="polite"></div>
+      <label class="toggle" style="margin-top:12px;"><input type="checkbox" id="indexContributions"> Индексировать взносы раз в год по изменению цен</label>
+      <div class="hint" id="inflationHint">6% — пример сценария. Прогноз применяется к месяцам без опубликованного ИПЦ; 0% обнуляет только прогноз. Без индексации взнос в рублях остаётся прежним. При снижении цен индексируемый взнос также уменьшается.</div>
       <div class="hint">Пенсионные выплаты указаны в ценах начала расчёта и растут каждый месяц вслед за ценами. В точном режиме базой служит дата первого взноса.</div>
     </div>
 
@@ -221,7 +225,7 @@
     <section class="card" id="rateComparison" aria-labelledby="rateComparisonTitle" style="margin-top:20px;">
       <h2 id="rateComparisonTitle">Доходность против инфляции</h2>
       <div class="rate-panels" id="ratePanels"></div>
-      <div class="hint">Ставки показаны на общей шкале 0–25%. С инфляцией сравнивается доходность после текущих налогов. Разовый налог при закрытии ИИС учтён отдельно в капитале. Пополнения и вычеты не включены в доходность.</div>
+      <div class="hint">Сценарные ставки для будущих месяцев показаны на общей шкале 0–25%. Доходность после текущих налогов сравнивается с заданным прогнозом инфляции. Исторический ИПЦ отдельно учтён в суммах и графике. Разовый налог при закрытии ИИС учтён в капитале. Пополнения и вычеты не включены в доходность.</div>
     </section>
     <div class="chart-wrap">
       <div class="field">
@@ -322,6 +326,7 @@
     </div>
   </div>
 </section>
+<section id="portfolioPanel" role="tabpanel" aria-labelledby="portfolioTab" hidden></section>
 <script>
 const $=id=>document.getElementById(id);
 const fmt=n=>{
@@ -369,9 +374,29 @@ function netAnnualReturn(annual,options={}){
   if(!incomeTaxFraction(options)||monthly<=0) return annual;
   return Math.pow(1+monthly-Math.max(0,monthly)*incomeTaxFraction(options),12)-1;
 }
-function priceFactor(inflation, months){ return Math.pow(1+inflation,months/12); }
-function contributionAt(monthly, inflation, months, indexed){
-  return monthly*(indexed?Math.pow(1+inflation,Math.floor(months/12)):1);
+function priceFactor(inflation, months, options={}){
+  return typeof options.priceFactorAt==='function'?options.priceFactorAt(months):Math.pow(1+inflation,months/12);
+}
+function makeInflationPath(startDate, inflation, useHistory=true, cpi=typeof window!=='undefined'?window.CPI:null){
+  const active=!!(useHistory&&cpi&&typeof cpi.factor==='function');
+  const startMonth=String(startDate).slice(0,7);
+  const facts=active?Object.keys(cpi.months||{}).filter(key=>/^\d{4}-\d{2}$/.test(key)&&key>=startMonth&&Number.isFinite(cpi.months[key])&&cpi.months[key]>0).sort():[];
+  const monthNumber=key=>Number(key.slice(0,4))*12+Number(key.slice(5,7))-1;
+  const cache=new Map([[0,1]]);
+  return {
+    active,facts,source:active?cpi.source||'':'',
+    priceForecastFromMonth:facts.length?Math.max(0,monthNumber(facts.at(-1))-monthNumber(startMonth)+1):0,
+    priceFactorAt(months){
+      if(!cache.has(months)){
+        const factor=active?cpi.factor(startDate,months,inflation):Math.pow(1+inflation,months/12);
+        cache.set(months,Number.isFinite(factor)&&factor>0?factor:Math.pow(1+inflation,months/12));
+      }
+      return cache.get(months);
+    }
+  };
+}
+function contributionAt(monthly, inflation, months, indexed, options={}){
+  return monthly*(indexed?priceFactor(inflation,Math.floor(months/12)*12,options):1);
 }
 
 // Фаза накопления: помесячно; вычет за прошлый календарный год приходит в январе.
@@ -393,11 +418,11 @@ function accumulate(nMonths, startMonthIdx, monthly, annual, taxRate, reinvest, 
       }
       curYear=0;
     }
-    const payment=contributionAt(monthly,inflation,i,indexContributions);
+    const payment=contributionAt(monthly,inflation,i,indexContributions,options);
     const grossIncome=(bal+payment)*m;
     const incomeTax=Math.max(0,grossIncome)*incomeTaxFraction(options);
     taxes+=incomeTax;
-    realTaxes+=incomeTax/priceFactor(inflation,i+1);
+    realTaxes+=incomeTax/priceFactor(inflation,i+1,options);
     if(options.iis3) deferredIncome+=grossIncome*(1-(options.taxableShare??1));
     bal+=payment+grossIncome-incomeTax;
     contrib+=payment; curYear+=payment;
@@ -412,13 +437,13 @@ function accumulate(nMonths, startMonthIdx, monthly, annual, taxRate, reinvest, 
 
 // ИИС закрывается и весь результат реализуется до первой пенсионной выплаты.
 // Дивиденды уже обложены отдельно и не расходуют лимит льготы.
-function closeIis(acc,incomeTaxRate,inflation=0,exemption=30000000){
+function closeIis(acc,incomeTaxRate,inflation=0,exemption=30000000,options={}){
   const tax=Math.max(0,acc.deferredIncome-exemption)*incomeTaxRate;
   const last=acc.series.length-1;
   acc.closingTax=tax;
   acc.bal-=tax; acc.series[last]=acc.bal;
   acc.components.interest[last]-=tax;
-  acc.taxes+=tax; acc.realTaxes+=tax/priceFactor(inflation,last);
+  acc.taxes+=tax; acc.realTaxes+=tax/priceFactor(inflation,last,options);
   acc.taxSeries[last]=acc.taxes; acc.realTaxSeries[last]=acc.realTaxes;
   return acc;
 }
@@ -451,11 +476,11 @@ function simPension(bal, W, annual, monthly, taxRate, workMonths, horizonMonths,
         curYear=0;
       }
       const working=i<=workMonths;
-      const payment=working?contributionAt(monthly,inflation,elapsedMonths+i-1,indexContributions):0;
-      const withdrawal=W*priceFactor(inflation,elapsedMonths+i);
+      const payment=working?contributionAt(monthly,inflation,elapsedMonths+i-1,indexContributions,options):0;
+      const withdrawal=W*priceFactor(inflation,elapsedMonths+i,options);
       const grossIncome=b*m;
       const incomeTax=Math.max(0,grossIncome)*incomeTaxFraction(options);
-      taxes+=incomeTax; realTaxes+=incomeTax/priceFactor(inflation,elapsedMonths+i);
+      taxes+=incomeTax; realTaxes+=incomeTax/priceFactor(inflation,elapsedMonths+i,options);
       const earned=grossIncome-incomeTax;
       const beforeWithdrawal=b+earned+payment;
       b=beforeWithdrawal-withdrawal;
@@ -488,10 +513,10 @@ function solvePerpetual(bal, annual, monthly, taxRate, workMonths, horizonMonths
   const {inflation=0, elapsedMonths=0}=options;
   const realMonthly=monthlyRate((1+netAnnualReturn(annual,options))/(1+inflation)-1);
   if(realMonthly<=0) return 0;
-  const tail=Math.max(workMonths,0)+13;
+  const tail=Math.max(workMonths,0,(options.priceForecastFromMonth||0)-elapsedMonths)+13;
   const sustainable=W=>{
     const s=simPension(bal,W,annual,monthly,taxRate,workMonths,tail,startMonthIdx,carry,options);
-    const realEnd=s.end/priceFactor(inflation,elapsedMonths+tail);
+    const realEnd=s.end/priceFactor(inflation,elapsedMonths+tail,options);
     return s.zeroAt<0 && realEnd*realMonthly>=W;
   };
   let lo=0, hi=Math.max(1,bal+monthly+200000);
@@ -518,8 +543,8 @@ function solveAnnuity(bal, annual, monthly, taxRate, workMonths, nMonths, startM
   return lo;
 }
 
-function buildChartMetrics(nominal,components,inflation,realUnits){
-  const factors=nominal.map((_,i)=>priceFactor(inflation,i));
+function buildChartMetrics(nominal,components,inflation,realUnits,options={}){
+  const factors=nominal.map((_,i)=>priceFactor(inflation,i,options));
   const real=nominal.map((v,i)=>v/factors[i]);
   return {
     nominal,real,vals:realUnits?real:nominal,
@@ -540,7 +565,7 @@ function renderRateComparison(ret,retP,inflation,accTax={},pensionTax={}){
     const gap=(Math.abs(difference)*100).toLocaleString('ru-RU',{maximumFractionDigits:2});
     const verdict=state==='neutral'?'Доходность равна инфляции':state==='positive'?'Доходность выше инфляции на '+gap+' п. п.':'Инфляция выше доходности на '+gap+' п. п.';
     const realLabel=state==='neutral'?'Покупательная способность не меняется':state==='positive'?'Покупательная способность растёт':'Покупательная способность падает';
-    const rows=[['Введённая доходность',gross,'#60a5fa'],['После текущих налогов сценария',annual,'#2dd4bf'],['Инфляция',inflation,'#f87171']].map(([label,value,color])=>
+    const rows=[['Введённая доходность',gross,'#60a5fa'],['После текущих налогов сценария',annual,'#2dd4bf'],['Прогноз инфляции',inflation,'#f87171']].map(([label,value,color])=>
       '<div class="rate-row"><div class="rate-label"><span>'+label+'</span><b>'+percent(value)+' в год</b></div><div class="rate-track" aria-hidden="true"><div class="rate-bar" style="width:'+(value/.25*100)+'%;background:'+color+'"></div></div></div>'
     ).join('');
     return '<article class="rate-panel" data-state="'+state+'"><h3>'+phase+'</h3>'+rows+
@@ -605,9 +630,20 @@ function render(){
   }
   const years=Math.round(monthsAcc/12*10)/10;
   const pensionAge=ageStart+monthsAcc/12;
-  const acc=accumulate(monthsAcc, startMonthIdx, monthly, ret, taxRate, reinvest, startCap,{inflation,indexContributions,...accTax});
-  if(iis3&&includeTaxes) closeIis(acc,accTax.incomeTaxRate,inflation);
-  const factor=priceFactor(inflation,monthsAcc);
+  const startISO=[startDateObj.getFullYear(),String(startDateObj.getMonth()+1).padStart(2,'0'),String(startDateObj.getDate()).padStart(2,'0')].join('-');
+  const useHistory=$('useHistoricalInflation').checked;
+  const pricePath=makeInflationPath(startISO,inflation,useHistory);
+  const historyStatus=$('historicalInflationStatus');
+  const monthLabel=iso=>new Date(iso+'-01T12:00:00').toLocaleDateString('ru-RU',{month:'long',year:'numeric'});
+  historyStatus.textContent=!useHistory?'Опубликованный ИПЦ отключён: для всего периода применяется заданный прогноз.':!pricePath.active?'Исторические данные пока недоступны: весь период рассчитан по прогнозу. После загрузки суммы обновятся автоматически.':pricePath.facts.length?'В расчёте используются '+pricePath.facts.length+' опубликованных месячных значений ИПЦ: '+monthLabel(pricePath.facts[0])+' — '+monthLabel(pricePath.facts.at(-1))+'. Остальные месяцы — по заданному прогнозу.':'Начиная с даты расчёта опубликованного ИПЦ пока нет: используется заданный прогноз.';
+  historyStatus.append(document.createTextNode(' Первый месяц учитывается целиком, независимо от дня первого взноса.'));
+  if(pricePath.active&&/^https:\/\//.test(pricePath.source)){
+    const link=document.createElement('a');link.href=pricePath.source;link.target='_blank';link.rel='noopener noreferrer';link.textContent='Источник ИПЦ';
+    historyStatus.append(document.createTextNode(' '),link);
+  }
+  const acc=accumulate(monthsAcc, startMonthIdx, monthly, ret, taxRate, reinvest, startCap,{inflation,indexContributions,...pricePath,...accTax});
+  if(iis3&&includeTaxes) closeIis(acc,accTax.incomeTaxRate,inflation,30000000,pricePath);
+  const factor=priceFactor(inflation,monthsAcc,pricePath);
   const baseLabel=precise?'в ценах '+startDateObj.toLocaleDateString('ru-RU'):'в сегодняшних рублях';
   document.querySelector('label[for="withdraw"]').textContent='Снимаю в месяц, '+baseLabel;
   const realReturn=(1+netAnnualReturn(ret,accTax))/(1+inflation)-1;
@@ -617,13 +653,13 @@ function render(){
 
   const res=[];
   res.push({lbl:'Капитал к '+fmtAge(pensionAge), val:fmtM(acc.bal), cls:'big',note:includeTaxes?'Будущие рубли после налогов сценария':'Налог дополнительно не вычтен'});
-  res.push({lbl:'Покупательная способность капитала',val:fmtM(acc.bal/factor),cls:'big',note:baseLabel+' · цены вырастут в '+factor.toLocaleString('ru-RU',{maximumFractionDigits:2})+' раза'});
+  res.push({lbl:'Покупательная способность капитала',val:fmtM(acc.bal/factor),cls:'big',note:baseLabel+' · индекс цен: '+factor.toLocaleString('ru-RU',{maximumFractionDigits:3})+' от начального уровня'});
   res.push({lbl:'Свои взносы за '+years+' лет'+(startCap>0?' + старт':''), val:fmtM(acc.contrib+startCap),note:'Сумма фактических взносов без пересчёта цен'});
   res.push({lbl:'Реинвестировано вычетов', val:fmtM(acc.refunds),note:'Номинальная сумма поступлений'});
   res.push({lbl:'Доход после налогов сценария, до инфляции', val:fmtM(acc.bal-acc.contrib-acc.refunds-startCap), cls:'ok'});
   res.push({lbl:'Налоги за накопление',val:fmtM(acc.taxes),note:includeTaxes?'Номинальная сумма удержаний, уже вычтена из капитала':'Учёт налога отключён'});
   if(iis3&&includeTaxes)res.push({lbl:'Из них при закрытии ИИС-3',val:fmtM(acc.closingTax),note:'С результата сверх льготы 30 млн ₽, без дивидендов'});
-  res.push({lbl:'Доходность после текущих налогов и инфляции',val:pct(realReturn)+' / '+pct(realPensionReturn),cls:realReturn<0||realPensionReturn<0?'warn':'ok',note:'Накопление / пенсия, годовых. Разовый налог при закрытии — отдельно'});
+  res.push({lbl:'Сценарная доходность после налогов и прогнозной инфляции',val:pct(realReturn)+' / '+pct(realPensionReturn),cls:realReturn<0||realPensionReturn<0?'warn':'ok',note:'Накопление / пенсия, годовых для будущих месяцев. Разовый налог при закрытии — отдельно'});
 
   const effTax=reinvest?taxRate:0;
   const workMonths=workOn?Math.max(Math.round((workAge-pensionAge)*12),0):0;
@@ -632,7 +668,7 @@ function render(){
   const carry=(reinvest&&monthsAcc>0)?acc.carry:0;
   const horizon=Math.max(Math.round((100-pensionAge)*12),12);
   const workTxt=workOn?' (работаю до '+workAge+')':'';
-  const pensionOptions={inflation,indexContributions,elapsedMonths:monthsAcc,refundsOnWork:false,...pensionTax};
+  const pensionOptions={inflation,indexContributions,elapsedMonths:monthsAcc,refundsOnWork:false,...pricePath,...pensionTax};
   const displayOptions={...pensionOptions,initialComponents:Object.fromEntries(
     Object.entries(acc.components).map(([key,values])=>[key,values[values.length-1]])
   )};
@@ -673,7 +709,7 @@ function render(){
     pensionSeries=pensionSimulation.series;
     summary='Выплата '+fmt(W2)+'/мес '+baseLabel+' растёт вместе с ценами и расходует капитал к концу выбранного периода. Для сравнения: бессрочная выплата — '+fmt(perp)+'/мес в тех же ценах.';
   }
-  res.push({lbl:'Первая выплата на расходы',val:fmt(payout*priceFactor(inflation,monthsAcc+1))+'/мес',note:'Будущие рубли после налогов сценария, далее — индексация'});
+  res.push({lbl:'Первая выплата на расходы',val:fmt(payout*priceFactor(inflation,monthsAcc+1,pricePath))+'/мес',note:'Рубли на дату выплаты после налогов сценария, далее — индексация'});
   if(realPensionReturn<=0){
     if(mode==='B') summary='Положительная бессрочная выплата с сохранением покупательной способности капитала невозможна. ';
     summary+=' Доходность на пенсии после текущих налогов '+(realPensionReturn<0?'ниже инфляции: после завершения пополнений покупательная способность капитала падает даже без снятий.':'равна инфляции: положительная бессрочная выплата без расходования капитала невозможна.');
@@ -696,10 +732,10 @@ function render(){
   const realUnits=$('chartUnits').value!=='nominal';
   const componentSeries=Object.fromEntries(Object.entries(acc.components).map(([key,values])=>
     [key,values.concat(pensionSimulation.components[key].slice(1))]));
-  const metrics=buildChartMetrics(vals,componentSeries,inflation,realUnits);
+  const metrics=buildChartMetrics(vals,componentSeries,inflation,realUnits,pricePath);
   const taxSeries=acc.taxSeries.concat(pensionSimulation.taxSeries.slice(1).map(v=>v+acc.taxes));
   const realTaxSeries=acc.realTaxSeries.concat(pensionSimulation.realTaxSeries.slice(1).map(v=>v+acc.realTaxes));
-  CS.data={ages,...metrics,taxSeries,realTaxSeries,includeTaxes,showLoss,ceiling:showLoss?metrics.nominal:metrics.vals,splitIdx:acc.series.length-1,startDate:startDateObj,unitLabel:realUnits?baseLabel:'в будущих рублях'};
+  CS.data={ages,...metrics,taxSeries,realTaxSeries,includeTaxes,showLoss,ceiling:showLoss?metrics.nominal.map((v,i)=>Math.max(v,metrics.real[i])):metrics.vals,splitIdx:acc.series.length-1,startDate:startDateObj,unitLabel:realUnits?baseLabel:'в будущих рублях'};
   ['lossLegend','lossExplanation','inflationImpact'].forEach(id=>{$(id).hidden=!showLoss;});
   if(CS.selectedMonth==null) CS.selectedMonth=monthsAcc;
   CS.selectedMonth=Math.min(CS.selectedMonth,vals.length-1);
@@ -748,8 +784,8 @@ function hoverChartLine(x,y){
   let closest=null,distance=8;
   for(const line of chartLines()){
     const value=line.values[a]+(line.values[b]-line.values[a])*fraction;
-    const scale=line.axis==='percent'?m.maxInflation:m.maxV;
-    const d=Math.abs(y-(m.padT+m.ph*(1-value/scale)));
+    const ratio=line.axis==='percent'?(value-m.minInflation)/(m.maxInflation-m.minInflation):value/m.maxV;
+    const d=Math.abs(y-(m.padT+m.ph*(1-ratio)));
     if(d<distance || (d===distance && line.key===st.lineKey)){closest=line;distance=d;}
   }
   if(!closest || closest.key===st.lineKey){cancelLineDwell();return;}
@@ -791,14 +827,15 @@ function updateBreakdown(){
   const share=value=>D.vals[i]>0?(value/D.vals[i]*100).toLocaleString('ru-RU',{maximumFractionDigits:1})+'% остатка':'Остаток исчерпан';
   const lossShare=D.nominal[i]>0?D.inflationGap[i]/D.nominal[i]*100:0;
   const lossPercent=lossShare.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%';
-  $('inflationImpact').textContent=label(i)+': '+fmtM(D.nominal[i])+' на счёте → '+fmtM(D.real[i])+' в ценах начала расчёта. Инфляция съедает '+fmtM(D.inflationGap[i])+' покупательной способности ('+lossPercent+' от номинальной суммы).';
+  const deflation=D.inflationGap[i]<0;
+  $('inflationImpact').textContent=label(i)+': '+fmtM(D.nominal[i])+' на счёте → '+fmtM(D.real[i])+' в ценах начала расчёта. '+(deflation?'Снижение цен добавляет '+fmtM(-D.inflationGap[i])+' покупательной способности.':'Инфляция съедает '+fmtM(D.inflationGap[i])+' покупательной способности ('+lossPercent+' от номинальной суммы).');
   const cards=[
     {label:'Собственные деньги в остатке',value:fmt(D.components.own[i]),note:share(D.components.own[i]),color:'#60a5fa'},
     {label:'Вычеты в остатке',value:fmt(D.components.refunds[i]),note:share(D.components.refunds[i]),color:'#c4b5fd'},
     {label:'Проценты / доход в остатке',value:fmt(D.components.interest[i]),note:share(D.components.interest[i]),color:'#2dd4bf'},
     {label:'Налоги удержаны к этой дате',value:fmt(D.taxSeries[i]),note:D.includeTaxes?'Сумма номинальных удержаний вне остатка; в базовых ценах на даты уплаты: '+fmt(D.realTaxSeries[i]):'Учёт налога отключён',color:'#fb923c'},
-    {label:'Накопленный рост цен',value:'+'+D.inflationPct[i].toLocaleString('ru-RU',{maximumFractionDigits:1})+'%',note:'С начала расчёта',color:'#fbbf24'},
-    {label:'Съедает инфляция',value:fmt(D.inflationGap[i]),note:lossPercent+' от номинала. '+fmt(D.nominal[i])+' → '+fmt(D.real[i])+' в базовых ценах',color:'#f87171'}
+    {label:'Изменение цен с начала',value:(D.inflationPct[i]>0?'+':'')+D.inflationPct[i].toLocaleString('ru-RU',{maximumFractionDigits:1})+'%',note:'Опубликованный ИПЦ и прогноз согласно настройке',color:'#fbbf24'},
+    {label:deflation?'Добавляет снижение цен':'Съедает инфляция',value:fmt(Math.abs(D.inflationGap[i])),note:Math.abs(lossShare).toLocaleString('ru-RU',{maximumFractionDigits:1})+'% от номинала. '+fmt(D.nominal[i])+' → '+fmt(D.real[i])+' в базовых ценах',color:deflation?'#2dd4bf':'#f87171'}
   ];
   $('chartBreakdown').innerHTML=cards.map(c=>'<div class="res" style="--metric-color:'+c.color+'"><div class="lbl">'+c.label+'</div><div class="val">'+c.value+'</div><div class="note">'+c.note+'</div></div>').join('');
 }
@@ -826,9 +863,11 @@ function drawChart(){
   const Xa=age=>padL+pw*(age-a0)/(a1-a0);
   const X=i=>Xa(D.ages[i]);
   const Y=v=>padT+ph*(1-v/maxV);
-  const maxInflation=Math.max(1,D.inflationPct[i1]*1.05);
-  const YInflation=v=>padT+ph*(1-v/maxInflation);
-  st._m={i0,i1,a0,a1,padL,pw,padT,ph,maxV,maxInflation};
+  const visibleInflation=D.inflationPct.slice(i0,i1+1);
+  const maxInflation=Math.max(1,...visibleInflation)*1.05;
+  const minInflation=Math.min(0,...visibleInflation)*1.05;
+  const YInflation=v=>padT+ph*(1-(v-minInflation)/(maxInflation-minInflation));
+  st._m={i0,i1,a0,a1,padL,pw,padT,ph,maxV,maxInflation,minInflation};
 
   // сетка + подписи Y
   ctx.strokeStyle='rgba(143,165,192,.12)';
@@ -843,7 +882,7 @@ function drawChart(){
   if(showInflation){
     ctx.fillStyle='#fbbf24'; ctx.textAlign='left';
     for(let s=0;s<=5;s++){
-      const v=maxInflation*s/5;
+      const v=minInflation+(maxInflation-minInflation)*s/5;
       ctx.fillText(v.toLocaleString('ru-RU',{maximumFractionDigits:1,notation:v>=10000?'compact':'standard'})+'%',W-padR+8,YInflation(v)+4);
     }
     ctx.fillText('Цены, %',W-padR+8,12);
@@ -887,19 +926,22 @@ function drawChart(){
   }
   // Штрихованная область сравнивает номинальный баланс с его реальной оценкой.
   // Это НЕ дополнительный положительный источник капитала.
-  if(D.showLoss && D.inflationGap.slice(i0,i1+1).some(v=>v>0)){
+  if(D.showLoss && D.inflationGap.slice(i0,i1+1).some(v=>v!==0)){
+    for(const direction of [1,-1]){
+      const edge=D.real.map((v,i)=>direction>0?Math.max(v,D.nominal[i]):Math.min(v,D.nominal[i]));
     ctx.save();
-    ctx.beginPath();ctx.moveTo(X(i0),Y(D.nominal[i0]));
-    for(let i=i0+1;i<=i1;i++)ctx.lineTo(X(i),Y(D.nominal[i]));
+    ctx.beginPath();ctx.moveTo(X(i0),Y(edge[i0]));
+    for(let i=i0+1;i<=i1;i++)ctx.lineTo(X(i),Y(edge[i]));
     for(let i=i1;i>=i0;i--)ctx.lineTo(X(i),Y(D.real[i]));
     ctx.closePath();
-    ctx.fillStyle='rgba(248,113,113,.28)';ctx.fill();
+    ctx.fillStyle=direction>0?'rgba(248,113,113,.28)':'rgba(45,212,191,.22)';ctx.fill();
     ctx.clip();
-    ctx.strokeStyle='rgba(248,113,113,.25)';ctx.lineWidth=1;
+    ctx.strokeStyle=direction>0?'rgba(248,113,113,.25)':'rgba(45,212,191,.25)';ctx.lineWidth=1;
     for(let x=padL-ph;x<W-padR;x+=12){
       ctx.beginPath();ctx.moveTo(x,padT+ph);ctx.lineTo(x+ph,padT);ctx.stroke();
     }
     ctx.restore();
+    }
     ctx.beginPath();ctx.moveTo(X(i0),Y(D.nominal[i0]));
     for(let i=i0+1;i<=i1;i++)ctx.lineTo(X(i),Y(D.nominal[i]));
     ctx.strokeStyle='#f87171';ctx.lineWidth=2;ctx.stroke();
@@ -1156,12 +1198,19 @@ document.querySelectorAll('#investmentPanel .money-input').forEach(input=>{
     render();
   });
 });
-['ageNow','ageRet','startCap','monthly','ret','tax','reinvest','withdraw','retP','zeroAge','workOn','workAge','precise','birthDate','startDate','inflation','indexContributions','chartUnits','accountType','incomeTaxes','incomeTaxAcc','incomeTaxPension','dividendShare'].forEach(id=>{
+['ageNow','ageRet','startCap','monthly','ret','tax','reinvest','withdraw','retP','zeroAge','workOn','workAge','precise','birthDate','startDate','inflation','useHistoricalInflation','indexContributions','chartUnits','accountType','incomeTaxes','incomeTaxAcc','incomeTaxPension','dividendShare'].forEach(id=>{
   $(id).addEventListener('input',render);
 });
+window.addEventListener('cpi-ready',render);
 render();
 </script>
 <script src="business-model.js"></script>
 <script src="business.js"></script>
+<script src="cpi.js"></script>
+<script src="portfolio-vault.js"></script>
+<script src="portfolio-sber.js"></script>
+<script src="portfolio-quotes.js"></script>
+<script src="portfolio-model.js"></script>
+<script src="portfolio.js"></script>
 </body>
 </html>

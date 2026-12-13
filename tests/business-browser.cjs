@@ -20,7 +20,7 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<.01,`${a} != ${b}`);
     },{id,value});
     const result=()=>page.evaluate(()=>window.businessState.result);
     const verifyTabs=async(which)=>{
-      for(const name of ['investment','business']){
+      for(const name of ['investment','business','portfolio']){
         assert.equal(await page.locator('#'+name+'Tab').getAttribute('aria-selected'),String(name===which));
         assert.equal(await page.locator('#'+name+'Panel').isVisible(),name===which);
       }
@@ -47,7 +47,8 @@ const close=(a,b)=>assert.ok(Math.abs(a-b)<.01,`${a} != ${b}`);
     await page.keyboard.press('ArrowLeft');await verifyTabs('investment');
     await page.keyboard.press('ArrowRight');await verifyTabs('business');
     await page.keyboard.press('Home');await verifyTabs('investment');
-    await page.keyboard.press('End');await verifyTabs('business');
+    await page.keyboard.press('End');await verifyTabs('portfolio');
+    await page.keyboard.press('ArrowLeft');await verifyTabs('business');
     assert.equal(await page.locator('#businessTab').getAttribute('tabindex'),'0');
 
     const configure=async(values)=>{for(const [id,value] of Object.entries(values))await set(id,value);};

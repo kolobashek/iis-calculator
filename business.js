@@ -110,24 +110,31 @@
     const month=Math.round((event.clientX-rect.left-state.chart.pad.left)/state.chart.pw*state.result.input.horizonMonths);
     state.selectedMonth=Math.max(0,Math.min(state.result.input.horizonMonths,month));updateSelection();
   });
-  const tabs=[el('investmentTab'),el('businessTab')];
-  function activate(business,updateHash=false){
+  const hashes=['#investments','#business','#portfolio'];
+  const tabs=[el('investmentTab'),el('businessTab'),el('portfolioTab')];
+  const route=()=>activate(Math.max(0,hashes.indexOf(location.hash)));
+  function activate(index,updateHash=false){
     cancelLineDwell();
-    tabs.forEach((tab,i)=>{const active=(i===1)===business;tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;});
-    el('investmentPanel').hidden=business;el('businessPanel').hidden=!business;
-    if(updateHash)history.replaceState(null,'',business?'#business':'#investments');
-    if(business)drawBusinessChart();else{drawChart();updateInfo();}
+    tabs.forEach((tab,i)=>{
+      const active=i===index;
+      tab.setAttribute('aria-selected',String(active));tab.tabIndex=active?0:-1;
+      el(tab.getAttribute('aria-controls')).hidden=!active;
+    });
+    if(updateHash)history.replaceState(null,'',hashes[index]);
+    if(index===1)drawBusinessChart();
+    if(index===0){drawChart();updateInfo();}
+    window.dispatchEvent(new Event('calculator-tab'));
   }
   tabs.forEach((tab,i)=>{
-    tab.addEventListener('click',()=>activate(i===1,true));
+    tab.addEventListener('click',()=>activate(i,true));
     tab.addEventListener('keydown',event=>{
       if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
       event.preventDefault();
-      const next=event.key==='Home'?0:event.key==='End'?1:1-i;
-      activate(next===1,true);tabs[next].focus();
+      const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(i+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;
+      activate(next,true);tabs[next].focus();
     });
   });
-  window.addEventListener('hashchange',()=>activate(location.hash==='#business'));
+  window.addEventListener('hashchange',route);
   window.addEventListener('resize',drawBusinessChart);
-  renderBusiness();activate(location.hash==='#business');
+  renderBusiness();route();
 })();
